@@ -7,12 +7,14 @@
 //! | [`shots`] | `shots`: tracers and energy bolts | HD-2 |
 //! | [`atmosphere`] | `atmosphere`: fog and weather | HD-3 |
 //! | [`post`] | `post_process`: bloom and grading | HD-2, HD-3 |
+//! | [`glow`] | soft light drawn into the world (used by [`shots`]) | HD-2 |
 //! | [`models`] | `model`: meshes and materials | HD-4 |
 //!
 //! Shader replacements (`shader`) are chained: each module sees the sources as the modules
 //! before it left them, so the terrain can take HD-4's materials and HD-3's fog.
 
 pub mod atmosphere;
+pub mod glow;
 pub mod models;
 pub mod post;
 pub mod shots;
@@ -130,12 +132,12 @@ mod tests {
         "body",
     ];
 
-    /// An HD look without GPU objects, as `load` makes it while every module is empty.
+    /// An HD look without GPU objects (no bloom programs loaded).
     fn look() -> HdLook {
         HdLook {
-            shots: shots::Tracers,
+            shots: shots::Tracers::default(),
             atmosphere: atmosphere::Weather,
-            post: post::Post,
+            post: post::Post::default(),
             models: models::Models,
         }
     }
