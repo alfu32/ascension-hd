@@ -6,7 +6,7 @@ control (task 200).
 
 | Task | Card | Branch | Implementer | State | Notes |
 | --- | --- | --- | --- | --- | --- |
-| HD-1 | the HD program on the public hooks | `hd/1-program` | — | waiting for public task 199 | owner 2026-12-04 |
+| HD-1 | `HD-1-program.md` | `hd/1-program` | Claude agent (Opus) | in progress | owner 2026-12-04; public hooks released in 0.177.0 |
 | HD-2 | tracers and energy bolts | `hd/2-tracers` | — | queued after HD-1 | owner 2026-12-04 |
 | HD-3 | weather and fog | `hd/3-weather` | — | queued after HD-1 | owner 2026-12-04 |
 | HD-4 | models and textures | `hd/4-models` | — | queued after HD-1 | owner 2026-12-04 |
