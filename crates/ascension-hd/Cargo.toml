@@ -1,0 +1,22 @@
+# Copyright (c) 2026 alfu32. All rights reserved. See LICENSE in the repository root.
+[package]
+name = "ascension-hd"
+description = "Ascension HD: the HD edition of Ascension — Rise of Man, on the public game's hooks."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "ascension_hd"
+path = "src/lib.rs"
+doctest = false
+
+[[bin]]
+name = "ascension-hd"
+path = "src/main.rs"
+
+[dependencies]
+# Default features keep `assist` (the computer-assisted affairs) on, as the hooks page asks.
+rom-app.workspace = true

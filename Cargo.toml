@@ -1,0 +1,41 @@
+# Copyright (c) 2026 alfu32. All rights reserved. See LICENSE in the repository root.
+# The HD program on the public game's crates, pinned to one public release tag. Moving the pin is
+# a commit of its own (docs/pin.md): the tag below appears three times and must stay the same.
+[workspace]
+members = ["crates/ascension-hd"]
+resolver = "3"
+
+[workspace.package]
+# `<public version>-hd.<n>` (CLAUDE.md, docs/packaging.md).
+version = "0.177.0-hd.1"
+edition = "2024"
+rust-version = "1.99.1"
+license = "LicenseRef-Ascension-HD-All-Rights-Reserved"  # see LICENSE
+publish = false
+
+[workspace.dependencies]
+# The game: `rom_app::run(Edition)`, with `rom_render`, `rom_audio` and raylib re-exported, so
+# their versions always match the game's (public docs/hd-seams.md).
+rom-app = { git = "https://github.com/alfu32/ascension", tag = "0.177.0" }
+
+# The public workspace's own patches, taken from the same tag: the vendored gpui-component 0.5.1
+# (highlighter and input fixes) and xattr (ENOATTR mapped to ENODATA on Linux). Their licence
+# files stay with them in the public repository (app/vendor/).
+[patch.crates-io]
+gpui-component = { git = "https://github.com/alfu32/ascension", tag = "0.177.0" }
+xattr = { git = "https://github.com/alfu32/ascension", tag = "0.177.0" }
+
+# As in the public workspace: the simulation crates and the sound decoder are optimised in dev
+# and test builds, so a debug HD program starts and plays at a usable speed.
+[profile.dev.package.rom-sim]
+opt-level = 3
+[profile.dev.package.rom-geo]
+opt-level = 3
+[profile.dev.package.rom-rules]
+opt-level = 3
+[profile.dev.package.rom-mapgen]
+opt-level = 3
+[profile.dev.package.lewton]
+opt-level = 3
+[profile.dev.package.ogg]
+opt-level = 3
