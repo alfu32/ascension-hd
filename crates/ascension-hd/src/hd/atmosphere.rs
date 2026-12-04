@@ -1,31 +1,671 @@
 // Copyright (c) 2026 alfu32. All rights reserved. See LICENSE in the repository root.
-//! Weather and fog (HD-3): distance and height fog, rain, snow, sandstorms, clouds and
-//! lightning, from the match seed and time only. For now the community's clear air.
+//! Weather and fog (HD-3), from the match time and the place looked at only
+//! ([`super::weather`]).
+//!
+//! - **In the game's programs** (terrain, sea, features, models, grass, stains; the `shader`
+//!   hook): per-pixel distance fog and mist in the low ground, coloured by the sky and the sun;
+//!   cloud shadows drifting over everything, and the clouds themselves seen from above; wet
+//!   ground with a sheen, puddles and rings where drops strike; snow settling on what faces up;
+//!   lightning lighting the world (`assets/shaders/weather.glsl`). The values reach the programs
+//!   through one uniform block ([`super::block`]), filled before the world of a planet is drawn
+//!   and cleared after the frame, so every other picture is the community's.
+//! - **After the world** (the `atmosphere` hook): a veil over the sky, grey under cloud, hazy in
+//!   fog, brown in sand, flashing with lightning; rain streaks, snowflakes, blowing sand and
+//!   dust, lightning bolts ([`super::precip`]).
+//!
+//! Units and buildings in view stay readable: fog is capped at playing distance, more so on them.
+//! `ASCENSION_HD_WEATHER=off` turns all of it off; `light` turns it down and drops the fine
+//! detail (puddles, rings, patches of snow) and an octave of cloud, for small graphics cards
+//! ([`super::weather::WEATHER_SETTING`]).
 
 use rom_app::rom_render::raylib::prelude::{RaylibHandle, RaylibThread};
-use rom_app::rom_render::{Atmosphere, FrameContext, WorldPass};
+use rom_app::rom_render::{Atmosphere, FrameContext, ShaderSource, TileKind, WorldPass, sky};
 
 use super::ShaderEdit;
+use super::block::{Block, UniformBlock};
+use super::glow::{self, Mesh, dot, length, normalize, scale, sub};
+use super::precip::{self, Volume};
+use super::weather::{self, Conditions, Level, Place, Show, Strike, smoothstep};
 
-/// The HD weather and what it draws with.
-#[derive(Debug, Default)]
-pub struct Weather;
+/// The GLSL pieces inserted into the game's programs.
+const WEATHER_GLSL: &str = include_str!("../../../../assets/shaders/weather.glsl");
 
-impl Weather {
-    /// Loads the GPU objects the weather draws with (none yet).
-    pub fn load(_rl: &mut RaylibHandle, _thread: &RaylibThread) -> Weather {
-        Weather
-    }
+/// The match seed the schedule is drawn from. The public frame context carries no match seed yet
+/// (a missing hook, reported with HD-3), so every match shares one schedule; the weather is still
+/// the same for every player of a match at the same tick and place.
+pub const SEED_STANDIN: u32 = 0x00A5_CE70;
 
-    /// Each frame of a planet, before and after the world: draws nothing yet.
-    pub fn draw(
-        &mut self,
-        _stage: Atmosphere,
-        _world: &mut WorldPass<'_, '_, '_>,
-        _frame: &FrameContext,
-    ) {
+/// Height above sea level up to which mist lies thick, tiles (the land's relief is 5 tiles).
+const LOWLAND: f32 = 1.0;
+/// Height of the cloud layer above sea level, tiles.
+pub const CLOUD_HEIGHT: f32 = 34.0;
+/// Size of the clouds' features: noise lattice cells a tile.
+const CLOUD_SCALE: f32 = 1.0 / 15.0;
+/// How fast the clouds drift, tiles a game second, and which way (fixed to the planet).
+const CLOUD_SPEED: f32 = 1.4;
+const WIND: [f32; 3] = [0.8, 0.12, -0.59];
+
+/// The HD weather: its setting, its uniform block and the meshes it draws each frame.
+pub struct Weather {
+    level: Level,
+    show: Option<Show>,
+    seed: u32,
+    block: Option<UniformBlock>,
+    /// What the frame's weather is, from the stage before the world to the one after it.
+    view: Option<View>,
+    mesh: Mesh,
+    strikes: Vec<Strike>,
+}
+
+impl Default for Weather {
+    /// The full weather, following the schedule, without GPU objects (for tests).
+    fn default() -> Weather {
+        Weather {
+            level: Level::Full,
+            show: None,
+            seed: SEED_STANDIN,
+            block: None,
+            view: None,
+            mesh: Mesh::default(),
+            strikes: Vec::new(),
+        }
     }
 }
 
-/// Fog read in the game's own programs (terrain, sea, objects) goes here; none yet.
-impl ShaderEdit for Weather {}
+impl std::fmt::Debug for Weather {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Weather")
+            .field("level", &self.level)
+            .field("show", &self.show)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Weather {
+    /// Reads the settings and makes the uniform block (none when the weather is off).
+    pub fn load(_rl: &mut RaylibHandle, _thread: &RaylibThread) -> Weather {
+        let level = Level::from_setting(std::env::var(weather::WEATHER_SETTING).ok().as_deref());
+        let show = Show::from_setting(std::env::var(weather::SHOW_SETTING).ok().as_deref());
+        let block = if level == Level::Off {
+            None
+        } else {
+            let block = UniformBlock::new();
+            if block.is_none() {
+                eprintln!("ascension-hd: no GL uniform buffers; no weather");
+            }
+            block
+        };
+        Weather {
+            level: if block.is_some() { level } else { Level::Off },
+            show,
+            block,
+            ..Weather::default()
+        }
+    }
+
+    /// Each frame of a planet, before and after the world.
+    pub fn draw(
+        &mut self,
+        stage: Atmosphere,
+        world: &mut WorldPass<'_, '_, '_>,
+        frame: &FrameContext,
+    ) {
+        if self.level == Level::Off || self.block.is_none() {
+            return;
+        }
+        match stage {
+            Atmosphere::BeforeWorld => {
+                self.view = View::of(frame, self.level, self.show, self.seed);
+                let storm = self.view.as_ref().map_or(0.0, |v| v.now.storm);
+                weather::strikes(
+                    self.seed,
+                    frame.render_tick,
+                    frame.target,
+                    storm,
+                    &mut self.strikes,
+                );
+                let block = match &mut self.view {
+                    Some(view) => {
+                        view.light_up(&self.strikes, frame);
+                        view.block(self.seed)
+                    }
+                    None => Block::off(),
+                };
+                if let Some(gpu) = &mut self.block {
+                    gpu.upload(&block);
+                }
+            }
+            Atmosphere::AfterWorld => {
+                let Some(view) = &self.view else {
+                    return;
+                };
+                self.mesh.begin(frame.eye, view.up);
+                view.veil(&mut self.mesh, frame);
+                view.fill(&mut self.mesh, frame, self.seed, &self.strikes);
+                glow::draw(world, &self.mesh);
+            }
+        }
+    }
+
+    /// Once the frame is finished: the programs draw as the community's again until the next
+    /// planet's world.
+    pub fn end_frame(&mut self) {
+        self.view = None;
+        if let Some(gpu) = &mut self.block {
+            gpu.upload(&Block::off());
+        }
+    }
+}
+
+impl ShaderEdit for Weather {
+    fn shader(&mut self, name: &str, vertex: &str, fragment: &str) -> Option<ShaderSource> {
+        if self.level == Level::Off {
+            return None;
+        }
+        let edited = edit_fragment(name, fragment);
+        if edited.is_none() && hookup(name).is_some() {
+            eprintln!("ascension-hd: the {name} program is not as expected; no weather in it");
+        }
+        Some(ShaderSource {
+            vertex: vertex.to_owned(),
+            fragment: edited?,
+        })
+    }
+}
+
+/// How one of the game's programs takes the weather: its world position, its normal, what it
+/// draws (`kind` in `weather.glsl`) and a condition of its own.
+struct Hookup {
+    world: &'static str,
+    normal: &'static str,
+    kind: u32,
+    when: &'static str,
+}
+
+fn hookup(name: &str) -> Option<Hookup> {
+    let h = |world, normal, kind, when| Hookup {
+        world,
+        normal,
+        kind,
+        when,
+    };
+    Some(match name {
+        "terrain" => h("fragWorld", "fragNormal", 0, "true"),
+        "sea" => h("fragPosition", "fragPosition", 1, "true"),
+        "object" | "object_solid" => h("fragWorld", "fragNormal", 2, "true"),
+        // Not the ships of the star-system view, lit by their star.
+        "model" => h("fragWorld", "fragNormal", 3, "starLight == 0"),
+        "grass" => h("worldPosition", "groundNormal", 4, "true"),
+        "stains" => h("fragWorld", "fragNormal", 5, "true"),
+        _ => return None,
+    })
+}
+
+/// The program `name`'s fragment stage with the weather: its `main` renamed and run first, then
+/// its colour passed through `hdWeather`. `None` for a program the weather leaves, or one whose
+/// sources are not as expected (it then keeps the game's).
+pub fn edit_fragment(name: &str, fragment: &str) -> Option<String> {
+    let hook = hookup(name)?;
+    let needs = [
+        format!(" {};", hook.world),
+        "uniform vec3 toSun;".to_owned(),
+        "uniform int planet;".to_owned(),
+        "float daylight(".to_owned(),
+        "vec3 terrainLight(".to_owned(),
+        "out vec4 finalColor;".to_owned(),
+    ];
+    if needs.iter().any(|n| !fragment.contains(n.as_str()))
+        || fragment.matches("void main()").count() != 1
+        || fragment.contains("hdWeather")
+        || (hook.when != "true" && !fragment.contains("uniform int starLight;"))
+    {
+        return None;
+    }
+    let mut out = fragment.replace("void main()", &format!("{WEATHER_GLSL}\nvoid hdMain()"));
+    out.push_str(&format!(
+        "\nvoid main() {{\n    hdMain();\n    if (hdOn() && {when}) {{\n        \
+         finalColor.rgb = hdWeather(finalColor.rgb, {world}, {normal}, {kind});\n    }}\n}}\n",
+        when = hook.when,
+        world = hook.world,
+        normal = hook.normal,
+        kind = hook.kind,
+    ));
+    Some(out)
+}
+
+/// The weather of one frame of a planet, and how it is drawn.
+#[derive(Clone, Debug, PartialEq)]
+pub struct View {
+    /// The weather at the point looked at, scaled by the level.
+    pub now: Conditions,
+    /// The light there: 0 at night, 1 by day.
+    pub day: f32,
+    /// The sun's height there (the sine of its elevation).
+    pub sun_height: f32,
+    /// Up at the point looked at.
+    pub up: [f32; 3],
+    /// The eye.
+    pub eye: [f32; 3],
+    /// Ground height there, tiles above sea level.
+    pub ground: f32,
+    /// The eye's height above sea level.
+    pub altitude: f32,
+    /// Distance from the eye to the point looked at.
+    pub distance: f32,
+    /// How much of the weather shows at this camera height (none from far out in space).
+    pub near: f32,
+    /// How much is drawn: 1 full, ½ light.
+    pub amount: f32,
+    /// Fog colour.
+    pub fog: [f32; 3],
+    /// Lightning's strength on the world this frame.
+    pub flash: f32,
+    /// The render clock (seconds), for what falls.
+    pub seconds: f32,
+    /// The match time, game seconds, for the clouds.
+    pub match_seconds: f32,
+    /// The planet's radius.
+    pub radius: f32,
+}
+
+impl View {
+    /// The weather of `frame`, or `None` where there is none: not a planet, or space.
+    pub fn of(frame: &FrameContext, level: Level, show: Option<Show>, seed: u32) -> Option<View> {
+        if !frame.planet || level == Level::Off || frame.planet_radius <= 0.0 {
+            return None;
+        }
+        let (land, ground) = match frame.ground {
+            Some(g) => match g.kind {
+                TileKind::Space => return None,
+                TileKind::Land | TileKind::Feature(_) => (true, g.height.max(0.0)),
+                TileKind::ShallowSea | TileKind::DeepSea => (false, 0.0),
+            },
+            None => (false, 0.0),
+        };
+        let up = normalize(frame.target);
+        let sun_height = dot(up, normalize(frame.toward_sun));
+        let place = Place {
+            dir: up,
+            land,
+            height: ground,
+        };
+        let mut now = weather::conditions_or(show, seed, frame.render_tick, &place, sun_height);
+        let amount = level.amount();
+        for v in [
+            &mut now.rain,
+            &mut now.snow,
+            &mut now.sand,
+            &mut now.storm,
+            &mut now.mist,
+        ] {
+            *v *= amount;
+        }
+        let radius = frame.planet_radius;
+        let altitude = length(frame.eye) - radius;
+        let distance = length(sub(frame.target, frame.eye)).max(1.0);
+        let mut view = View {
+            now,
+            day: smoothstep(-0.12, 0.22, sun_height),
+            sun_height,
+            up,
+            eye: frame.eye,
+            ground,
+            altitude,
+            distance,
+            near: 1.0 - smoothstep(70.0, 220.0, altitude),
+            amount,
+            fog: [0.0; 3],
+            flash: 0.0,
+            seconds: frame.time,
+            match_seconds: (frame.render_tick / weather::TICKS_PER_SECOND) as f32,
+            radius,
+        };
+        view.fog = view.fog_colour();
+        Some(view)
+    }
+
+    /// The colour of the fog: the sky's horizon, greyed by cloud, whitened by mist and snow,
+    /// browned by sand, and dimmed by night.
+    fn fog_colour(&self) -> [f32; 3] {
+        let horizon = sky::local_sky(self.sun_height).horizon;
+        let light = 0.06 + 0.94 * self.day;
+        // Mist catches the twilight before the ground does.
+        let mist_light = 0.06 + 0.94 * smoothstep(-0.2, 0.12, self.sun_height);
+        let c = &self.now;
+        let mut colour = horizon;
+        let dark = 1.0 - 0.3 * c.rain.max(c.snow * 0.5) - 0.35 * c.storm;
+        for (target, weight) in [
+            (
+                [0.60, 0.63, 0.67].map(|v| v * dark),
+                0.8 * c.cloud.max(c.storm),
+            ),
+            (
+                [0.80, 0.82, 0.85].map(|v| v * mist_light / light),
+                0.6 * c.mist,
+            ),
+            ([0.84, 0.87, 0.92], 0.8 * c.snow),
+            ([0.71, 0.54, 0.35], 0.92 * c.sand),
+        ] {
+            let target = target.map(|v| v * light);
+            colour = std::array::from_fn(|i| colour[i] + (target[i] - colour[i]) * weight);
+        }
+        colour
+    }
+
+    /// Sums the flashes of the strikes in view into [`View::flash`].
+    fn light_up(&mut self, strikes: &[Strike], frame: &FrameContext) {
+        self.flash = strikes
+            .iter()
+            .map(|s| {
+                let at = scale(s.dir, self.radius);
+                let d = length(sub(at, frame.target)) / self.distance;
+                weather::flash(s.age) / (1.0 + d * d)
+            })
+            .sum::<f32>()
+            .min(1.0)
+            * 0.4
+            * (1.0 - 0.65 * self.day);
+    }
+
+    /// The uniform block for the programs.
+    pub fn block(&self, seed: u32) -> Block {
+        let c = &self.now;
+        let k = self.amount * self.near;
+        let haze = 0.0010 + 0.0020 * c.cloud;
+        let density = (haze
+            + 0.0060 * c.rain
+            + 0.0035 * c.storm
+            + 0.0090 * c.snow
+            + 0.0200 * c.sand
+            + 0.0040 * c.mist)
+            * k.max(0.35 * self.near);
+        let mist = 0.9 * c.mist * self.near;
+        let caps_near = 0.32 + 0.23 * self.amount;
+        let sky = sky::local_sky(self.sun_height);
+        let glow = sky.glow.map(|v| v * sky.glow_strength * 0.6);
+        let sun_white = [1.0, 0.92, 0.75].map(|v| v * 0.3 * self.day);
+        let drift = scale(
+            normalize(WIND),
+            self.match_seconds * CLOUD_SPEED * CLOUD_SCALE,
+        );
+        let cover = c.cloud.max(c.storm);
+        // The full weather has the fine detail, cloud shadows and banks of mist (two octaves of
+        // noise); the light weather leaves them out, which costs small graphics cards the most.
+        // Seen from above, the clouds take three octaves (two in the light weather).
+        let full = self.amount >= 1.0;
+        let octaves = match (full, self.clouds_from_above() > 0.0) {
+            (true, false) => 2,
+            (true, true) => 3,
+            (false, false) => 0,
+            (false, true) => 2,
+        };
+        let flags = 1 | if full { 2 } else { 0 };
+        Block {
+            fog: [self.fog[0], self.fog[1], self.fog[2], 0.0],
+            fog_shape: [density, mist, 0.7, self.radius],
+            eye: [self.eye[0], self.eye[1], self.eye[2], self.distance],
+            caps: [
+                caps_near * self.near.max(0.2),
+                0.85 * self.near.max(0.2),
+                0.55,
+                0.8 * (1.0 - 0.8 * cover),
+            ],
+            sun_glow: [
+                glow[0] + sun_white[0],
+                glow[1] + sun_white[1],
+                glow[2] + sun_white[2],
+                0.0,
+            ],
+            ground: [
+                c.wet * (0.5 + 0.5 * self.amount),
+                c.snow_cover,
+                c.rain,
+                self.seconds,
+            ],
+            cloud: [cover, 0.45, CLOUD_SCALE, CLOUD_HEIGHT],
+            drift: [drift[0], drift[1], drift[2], 0.7 * self.clouds_from_above()],
+            flash: [0.72, 0.78, 1.0, self.flash],
+            grade: [
+                1.0 - 0.22 * cover - 0.15 * c.snow - 0.12 * c.sand,
+                1.0 - 0.06 * c.storm,
+                c.sand,
+                LOWLAND,
+            ],
+            seed: [seed, octaves, flags, 0],
+        }
+    }
+
+    /// How much of the clouds shows from above: none until the camera is well over the cloud
+    /// layer, fading again toward the globe view (where one place's weather would cover it all).
+    fn clouds_from_above(&self) -> f32 {
+        smoothstep(CLOUD_HEIGHT * 1.3, CLOUD_HEIGHT * 2.2, self.altitude)
+            * (1.0 - smoothstep(160.0, 300.0, self.altitude))
+    }
+
+    /// The veil over the sky: overcast, haze and sand; lightning flashes it.
+    fn veil(&self, mesh: &mut Mesh, frame: &FrameContext) {
+        let c = &self.now;
+        let space = sky::space_share(self.altitude.max(0.0), self.radius);
+        let cover = (0.75 * c.cloud.max(c.storm) + 0.5 * c.mist + 0.85 * c.sand + 0.5 * c.snow)
+            .min(0.92)
+            * (1.0 - space);
+        let to_u8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
+        let blend = [
+            to_u8(self.fog[0]),
+            to_u8(self.fog[1]),
+            to_u8(self.fog[2]),
+            to_u8(cover),
+        ];
+        let flash = 1.5 * self.flash * (1.0 - space) * (0.6 + 0.4 * c.cloud);
+        let added = [
+            to_u8(0.75 * flash),
+            to_u8(0.8 * flash),
+            to_u8(flash),
+            to_u8(flash),
+        ];
+        let aspect = frame.size.0.max(1) as f32 / frame.size.1.max(1) as f32;
+        // Just inside the far plane the game draws a planet with (its eye's distance from the
+        // centre and the planet's diameter beyond), behind all of the world.
+        let far = length(frame.eye) + self.radius + 1.0;
+        precip::veil(
+            mesh,
+            frame.eye,
+            frame.target,
+            frame.up,
+            frame.fovy,
+            aspect,
+            0.97 * far,
+            blend,
+            added,
+        );
+    }
+
+    /// What falls and blows, the clouds seen from above and the bolts.
+    fn fill(&self, mesh: &mut Mesh, frame: &FrameContext, seed: u32, strikes: &[Strike]) {
+        let c = &self.now;
+        let floor = self.radius + self.ground;
+        let volume = Volume {
+            centre: scale(self.up, floor),
+            up: self.up,
+            floor,
+            reach: (self.distance * 1.15).clamp(6.0, 260.0),
+            top: (self.altitude - self.ground)
+                .clamp(2.0, CLOUD_HEIGHT)
+                .min(self.distance * 0.8),
+            eye: frame.eye,
+            distance: self.distance,
+        };
+        let wind = precip::project(scale(normalize(WIND), CLOUD_SPEED * 2.0), self.up);
+        let light = self.day.max(0.6 * self.flash);
+        let falling = self.near;
+        let t = self.seconds;
+        precip::rain(mesh, &volume, seed, t, c.rain * falling, wind, light);
+        precip::snow(mesh, &volume, seed, t, c.snow * falling, wind, light);
+        let gust = scale(wind, 3.0);
+        precip::sand(mesh, &volume, seed, t, c.sand * falling, gust, light);
+        for s in strikes {
+            let ground = scale(s.dir, floor);
+            let height = (CLOUD_HEIGHT * 0.7).min(self.altitude.max(4.0) * 1.2);
+            let brightness = weather::bolt(s.age);
+            precip::bolt(
+                mesh,
+                ground,
+                s.dir,
+                height,
+                s.shape,
+                brightness,
+                self.distance,
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rom_app::rom_render::GroundInView;
+
+    use super::*;
+
+    const PROGRAM: &str = "#version 330
+in vec3 fragWorld;
+in vec3 fragNormal;
+out vec4 finalColor;
+uniform vec3 toSun;
+uniform int planet;
+float daylight(vec3 w) { return 1.0; }
+vec3 terrainLight(vec3 w, vec3 n) { return vec3(1.0); }
+void main() {
+    finalColor = vec4(1.0);
+}
+";
+
+    #[test]
+    fn the_programs_run_their_own_main_then_the_weather() {
+        let edited = edit_fragment("terrain", PROGRAM).expect("terrain takes the weather");
+        assert!(edited.starts_with("#version 330\n"));
+        assert_eq!(edited.matches("void main()").count(), 1);
+        assert_eq!(edited.matches("void hdMain()").count(), 1);
+        assert!(edited.contains("uniform HdWeather"));
+        assert!(edited.contains("hdWeather(finalColor.rgb, fragWorld, fragNormal, 0)"));
+        // The weather comes after the game's lighting it uses.
+        let lighting = edited.find("float daylight(").unwrap();
+        assert!(lighting < edited.find("uniform HdWeather").unwrap());
+        // Another program, or sources not as expected, keep the game's.
+        assert_eq!(edit_fragment("sky", PROGRAM), None);
+        assert_eq!(edit_fragment("halo", PROGRAM), None);
+        assert_eq!(edit_fragment("shadow_depth", PROGRAM), None);
+        assert_eq!(edit_fragment("sea", PROGRAM), None, "no fragPosition");
+        assert_eq!(edit_fragment("model", PROGRAM), None, "no starLight");
+        assert_eq!(edit_fragment("terrain", "void main() {}"), None);
+        assert_eq!(edit_fragment("terrain", &edited), None, "not twice");
+    }
+
+    #[test]
+    fn the_weather_edits_only_the_world_programs_and_none_when_off() {
+        let mut on = Weather::default();
+        assert!(on.shader("terrain", "v", PROGRAM).is_some());
+        assert!(on.shader("object_solid", "v", PROGRAM).is_some());
+        assert!(on.shader("body", "v", PROGRAM).is_none());
+        let mut off = Weather {
+            level: Level::Off,
+            ..Weather::default()
+        };
+        assert!(off.shader("terrain", "v", PROGRAM).is_none());
+    }
+
+    fn planet_frame(tick: f64) -> FrameContext {
+        FrameContext {
+            planet: true,
+            eye: [0.0, 130.0, -40.0],
+            target: [0.0, 100.0, 0.0],
+            up: [0.0, 0.6, 0.8],
+            planet_radius: 100.0,
+            toward_sun: [0.0, 1.0, 0.0],
+            render_tick: tick,
+            tick: tick as u64,
+            size: (1280, 800),
+            ground: Some(GroundInView {
+                kind: TileKind::Land,
+                height: 1.0,
+                altitude: 29.0,
+            }),
+            ..FrameContext::default()
+        }
+    }
+
+    #[test]
+    fn there_is_no_weather_in_space() {
+        let space = FrameContext::default();
+        assert!(!space.planet);
+        assert_eq!(View::of(&space, Level::Full, None, 1), None);
+        assert_eq!(View::of(&space, Level::Full, Some(Show::Storm), 1), None);
+        let mut airless = planet_frame(100.0);
+        airless.ground = Some(GroundInView {
+            kind: TileKind::Space,
+            height: 0.0,
+            altitude: 10.0,
+        });
+        assert_eq!(View::of(&airless, Level::Full, Some(Show::Rain), 1), None);
+        let rain = Some(Show::Rain);
+        assert_eq!(View::of(&planet_frame(1.0), Level::Off, rain, 1), None);
+        let mut weather = Weather::default();
+        weather.end_frame();
+        assert!(weather.view.is_none());
+    }
+
+    #[test]
+    fn the_same_seed_and_tick_give_the_same_frame_weather() {
+        for tick in [0.0, 777.5, 54_321.0] {
+            let a = View::of(&planet_frame(tick), Level::Full, None, 42).unwrap();
+            let b = View::of(&planet_frame(tick), Level::Full, None, 42).unwrap();
+            assert_eq!(a, b);
+            assert_eq!(a.block(42), b.block(42));
+            assert!(a.block(42).is_on());
+        }
+    }
+
+    #[test]
+    fn fog_keeps_the_play_readable_and_light_is_lighter() {
+        for show in [Show::Mist, Show::Sand, Show::Snow, Show::Storm] {
+            let full = View::of(&planet_frame(10.0), Level::Full, Some(show), 1).unwrap();
+            let light = View::of(&planet_frame(10.0), Level::Light, Some(show), 1).unwrap();
+            let (bf, bl) = (full.block(1), light.block(1));
+            assert!(bf.caps[0] <= 0.55, "{show:?}: near cap {}", bf.caps[0]);
+            assert!(bf.caps[0] * bf.caps[2] <= 0.31, "units stay readable");
+            assert!(bl.fog_shape[0] <= bf.fog_shape[0]);
+            assert!(bl.caps[0] < bf.caps[0]);
+        }
+        let clear = View::of(&planet_frame(10.0), Level::Full, Some(Show::Clear), 1).unwrap();
+        let sand = View::of(&planet_frame(10.0), Level::Full, Some(Show::Sand), 1).unwrap();
+        assert!(sand.block(1).fog_shape[0] > 5.0 * clear.block(1).fog_shape[0]);
+        assert!(sand.fog[0] > sand.fog[2], "a sandstorm is brown");
+    }
+
+    #[test]
+    fn far_out_the_weather_fades() {
+        let mut far = planet_frame(10.0);
+        far.eye = [0.0, 500.0, 0.0];
+        let view = View::of(&far, Level::Full, Some(Show::Rain), 1).unwrap();
+        assert_eq!(view.near, 0.0);
+        let mut mesh = Mesh::default();
+        mesh.begin(far.eye, view.up);
+        view.fill(&mut mesh, &far, 1, &[]);
+        assert!(mesh.is_empty(), "no rain drawn from orbit");
+    }
+
+    #[test]
+    fn rain_and_a_veil_over_the_sky_are_drawn() {
+        let frame = planet_frame(10.0);
+        let view = View::of(&frame, Level::Full, Some(Show::Storm), 1).unwrap();
+        let mut mesh = Mesh::default();
+        mesh.begin(frame.eye, view.up);
+        view.fill(&mut mesh, &frame, 1, &[]);
+        assert!(mesh.blend.len() > 1000);
+        let mut sky_mesh = Mesh::default();
+        view.veil(&mut sky_mesh, &frame);
+        assert_eq!(sky_mesh.blend.len(), 6);
+        // Behind the whole planet seen from the eye.
+        let eye_to_veil = length(sub(sky_mesh.blend[0].p, frame.eye));
+        assert!(eye_to_veil > length(frame.eye));
+    }
+}

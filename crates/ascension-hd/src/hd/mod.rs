@@ -5,7 +5,10 @@
 //! | Module | Hook | Task |
 //! | --- | --- | --- |
 //! | [`shots`] | `shots`: tracers and energy bolts | HD-2 |
-//! | [`atmosphere`] | `atmosphere`: fog and weather | HD-3 |
+//! | [`atmosphere`] | `atmosphere` and `shader`: fog and weather | HD-3 |
+//! | [`weather`] | the weather schedule: what the weather is, where and when | HD-3 |
+//! | [`precip`] | rain, snow, sand, lightning and the sky's veil drawn into the world | HD-3 |
+//! | [`block`] | the uniform block the weather reaches the game's programs through | HD-3 |
 //! | [`post`] | `post_process`: bloom and grading | HD-2, HD-3 |
 //! | [`glow`] | soft light drawn into the world (used by [`shots`]) | HD-2 |
 //! | [`models`] | `model`: meshes and materials | HD-4 |
@@ -14,10 +17,13 @@
 //! before it left them, so the terrain can take HD-4's materials and HD-3's fog.
 
 pub mod atmosphere;
+pub mod block;
 pub mod glow;
 pub mod models;
 pub mod post;
+pub mod precip;
 pub mod shots;
+pub mod weather;
 
 use rom_app::rom_render::raylib::prelude::{RaylibHandle, RaylibThread, RenderTexture2D};
 use rom_app::rom_render::{
@@ -91,6 +97,9 @@ impl RenderExtension for HdLook {
         frame: &FrameContext,
     ) {
         self.post.apply(rl, thread, image, frame);
+        // The frame is finished: the game's programs draw as the community's until the next
+        // planet's world.
+        self.atmosphere.end_frame();
     }
 }
 
@@ -136,21 +145,35 @@ mod tests {
     fn look() -> HdLook {
         HdLook {
             shots: shots::Tracers::default(),
-            atmosphere: atmosphere::Weather,
+            atmosphere: atmosphere::Weather::default(),
             post: post::Post::default(),
             models: models::Models,
         }
     }
 
+    /// The programs the weather draws in (HD-3); every other keeps the community's sources.
+    const WEATHER_PROGRAMS: [&str; 7] = [
+        "terrain",
+        "sea",
+        "object",
+        "object_solid",
+        "model",
+        "grass",
+        "stains",
+    ];
+
     #[test]
-    fn every_shader_keeps_the_community_sources() {
+    fn only_the_weather_changes_the_shaders() {
         let mut look = look();
         for name in PROGRAMS {
             assert_eq!(
                 look.shader(name, "void main() {}", "void main() {}"),
                 None,
-                "{name}"
+                "{name}: sources not as the game's are kept"
             );
+            if !WEATHER_PROGRAMS.contains(&name) {
+                assert!(atmosphere::edit_fragment(name, "void main() {}").is_none());
+            }
         }
     }
 
