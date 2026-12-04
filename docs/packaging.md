@@ -61,3 +61,24 @@ portable archives do.
 - With the same script, seed and `ROM_STILL_CLOCK`, the HD program's pictures match the public
   binary's at the pinned tag wherever HD changes nothing.
 - The HD program joins a public server at the pinned version and plays without a desync.
+
+The public binaries at the pinned tag (`rise-of-man`, and `rom` for `rom serve` and
+`rom client`) are built from the same git source, with the public lockfile, into a folder of
+this workspace's `target/`:
+
+```sh
+cargo install --locked --git https://github.com/alfu32/ascension --tag <tag> \
+  --root target/public-<tag> --target-dir target/public-<tag>/build rom-app rom-cli
+```
+
+How HD-1 ran them (0.177.0):
+
+- **Pictures.** Both programs with `ROM_STILL_CLOCK=100`, `--seed 1 --players 2 --ai none
+  --sun fixed --size 1280x800 --mute`, a script that places a small battle beside the city and
+  pauses the match (`hud top 3`) at tick 80, and `--after 8 --screenshot <file>`; the same for a
+  city in the Spacefaring age (`--seed 3 --age 10`) and the star-system view (`--universe
+  --zoom-all --view system,home`). `compare -metric AE` counts the differing pixels.
+- **Network.** `rom serve --bind 127.0.0.1 --humans 2 --ai none`; one seat taken by the public
+  `rom client --bot --ticks 1600`, the other by `ascension-hd --connect … --bench 100` with
+  `ROM_NET_READY=1` (it says ready at once). The server's `/status` gives the tick, the hash
+  checks and the desyncs.

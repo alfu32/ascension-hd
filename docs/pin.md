@@ -33,6 +33,13 @@ All three must name the same tag.
 
 Subject of the commit: `Pin the public game at <tag>`.
 
+On a slow connection, cargo's first fetch of the public repository can take long. Cargo keeps
+it as a bare repository under `~/.cargo/git/db/ascension-<hash>/`; it may be filled from a local
+clone of the public repository instead (`git -C <db> fetch <clone>
+'+refs/tags/<tag>:refs/remotes/origin/tags/<tag>'`), then `cargo fetch --offline` resolves the
+tag from it. Git checks every object by its hash, so the result is the same commit as the
+tag on GitHub (compare with `git ls-remote https://github.com/alfu32/ascension refs/tags/<tag>`).
+
 ## Rules
 
 - Never a branch, a commit hash or a path into a local checkout as the final pin: always a
