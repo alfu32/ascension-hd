@@ -46,7 +46,8 @@ in parallel, within the memory budget.
 - **Energy bolts (cinematic, not realistic).**
   - Thick saturated bolts: a white-hot core and a coloured halo in the player's colour (or the
     weapon's), additive and bloomed.
-  - Speed slow enough to follow with the eye, with a short fading trail.
+  - Speed as the rules set it (owner, 2026-12-04: "energy bolts are ok as they are right now …
+    they look fast but not that fast … so its ok"), with a short fading trail.
   - On impact, a flash and a scorch that fades.
 - **Continuous beams** get the same core-and-halo look, with a moving shimmer along the beam
   (animated dashes travelling from the muzzle) and a hot spot where it hits.
