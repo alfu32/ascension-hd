@@ -56,7 +56,9 @@ jobs:
   binary:
     if: github.ref_type == 'tag'
     needs: gate
-    runs-on: ubuntu-24.04
+    # As the public game's Linux release (ubuntu-22.04): the binary built on 24.04 opened with
+    # every framebuffer incomplete (a blank game picture) on the owner's machine, 0.177.0-hd.2.
+    runs-on: ubuntu-22.04
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -73,8 +75,20 @@ jobs:
           sudo apt-get install -y --no-install-recommends cmake clang libclang-dev pkg-config \
             libfontconfig1-dev libfreetype6-dev libx11-dev libxcursor-dev libxrandr-dev \
             libxinerama-dev libxi-dev libgl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libwayland-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libasound2-dev
+            libwayland-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libasound2-dev \
+            xvfb imagemagick
       - run: cargo build --release --locked -p ascension-hd
+      - name: The game draws a picture
+        run: |
+          # A short match under a virtual display: no incomplete framebuffer and a picture that is
+          # not one flat colour, or the release is not made.
+          xvfb-run -a -s "-screen 0 1280x800x24" timeout 300 target/release/ascension-hd \
+            --seed 1 --players 2 --ai none --mute --size 640x400 --after 8 \
+            --screenshot "$PWD/smoke.png" 2>&1 | tee smoke.log
+          ! grep -q "incomplete attachment" smoke.log
+          sd=$(identify -format '%[fx:standard_deviation]' smoke.png)
+          echo "picture standard deviation $sd"
+          python3 -c "import sys; sys.exit(0 if float('$sd') > 0.02 else 1)"
       - name: Stage the binary and the licences
         run: |
           out="ascension-hd-${GITHUB_REF_NAME}-x86_64-unknown-linux-gnu"
