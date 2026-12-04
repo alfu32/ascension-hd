@@ -1,0 +1,173 @@
+// Copyright (c) 2026 alfu32. All rights reserved. See LICENSE in the repository root.
+//! The HD render extension: one module for each part of the look, each filled in by its own
+//! task. Until a module is filled in it keeps the community's picture.
+//!
+//! | Module | Hook | Task |
+//! | --- | --- | --- |
+//! | [`shots`] | `shots`: tracers and energy bolts | HD-2 |
+//! | [`atmosphere`] | `atmosphere`: fog and weather | HD-3 |
+//! | [`post`] | `post_process`: bloom and grading | HD-2, HD-3 |
+//! | [`models`] | `model`: meshes and materials | HD-4 |
+//!
+//! Shader replacements (`shader`) are chained: each module sees the sources as the modules
+//! before it left them, so the terrain can take HD-4's materials and HD-3's fog.
+
+pub mod atmosphere;
+pub mod models;
+pub mod post;
+pub mod shots;
+
+use rom_app::rom_render::raylib::prelude::{RaylibHandle, RaylibThread, RenderTexture2D};
+use rom_app::rom_render::{
+    Atmosphere, FrameContext, ModelLook, ModelOverride, ProjectileGeometry, RenderExtension,
+    ShaderSource, Shots, WorldPass,
+};
+
+/// The HD look, made once on the render thread; it owns every GPU object of its modules.
+pub struct HdLook {
+    shots: shots::Tracers,
+    atmosphere: atmosphere::Weather,
+    post: post::Post,
+    models: models::Models,
+}
+
+impl HdLook {
+    /// Loads every module's shaders, textures and meshes, with raylib's GL context current.
+    pub fn load(rl: &mut RaylibHandle, thread: &RaylibThread) -> HdLook {
+        HdLook {
+            shots: shots::Tracers::load(rl, thread),
+            atmosphere: atmosphere::Weather::load(rl, thread),
+            post: post::Post::load(rl, thread),
+            models: models::Models::load(rl, thread),
+        }
+    }
+}
+
+impl RenderExtension for HdLook {
+    fn shader(&mut self, name: &str, vertex: &str, fragment: &str) -> Option<ShaderSource> {
+        let mut changed: Option<ShaderSource> = None;
+        let edits: [&mut dyn ShaderEdit; 2] = [&mut self.models, &mut self.atmosphere];
+        for edit in edits {
+            let (v, f) = match &changed {
+                Some(source) => (source.vertex.as_str(), source.fragment.as_str()),
+                None => (vertex, fragment),
+            };
+            if let Some(source) = edit.shader(name, v, f) {
+                changed = Some(source);
+            }
+        }
+        changed
+    }
+
+    fn model(&mut self, look: &ModelLook) -> Option<ModelOverride> {
+        self.models.model(look)
+    }
+
+    fn shots(
+        &mut self,
+        world: &mut WorldPass<'_, '_, '_>,
+        shots: &Shots<'_>,
+        geometry: &mut ProjectileGeometry,
+    ) {
+        self.shots.draw(world, shots, geometry);
+    }
+
+    fn atmosphere(
+        &mut self,
+        stage: Atmosphere,
+        world: &mut WorldPass<'_, '_, '_>,
+        frame: &FrameContext,
+    ) {
+        self.atmosphere.draw(stage, world, frame);
+    }
+
+    fn post_process(
+        &mut self,
+        rl: &mut RaylibHandle,
+        thread: &RaylibThread,
+        image: &mut RenderTexture2D,
+        frame: &FrameContext,
+    ) {
+        self.post.apply(rl, thread, image, frame);
+    }
+}
+
+/// A module that may change the game's shader programs: `Some` replaces the sources it is given
+/// (the game's, or as an earlier module left them); `None` passes them on.
+pub trait ShaderEdit {
+    /// The program `name`'s sources, or `None` to keep them.
+    fn shader(&mut self, name: &str, vertex: &str, fragment: &str) -> Option<ShaderSource> {
+        let _ = (name, vertex, fragment);
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use rom_app::rom_render::ModelSpec;
+
+    use super::*;
+
+    /// Every program the game loads (public docs/hd-seams.md).
+    const PROGRAMS: [&str; 16] = [
+        "box",
+        "ground",
+        "terrain",
+        "entity",
+        "star",
+        "sea",
+        "object",
+        "object_solid",
+        "model",
+        "stains",
+        "grass",
+        "sky",
+        "halo",
+        "shadow_depth",
+        "shadow_depth_instanced",
+        "body",
+    ];
+
+    /// An HD look without GPU objects, as `load` makes it while every module is empty.
+    fn look() -> HdLook {
+        HdLook {
+            shots: shots::Tracers,
+            atmosphere: atmosphere::Weather,
+            post: post::Post,
+            models: models::Models,
+        }
+    }
+
+    #[test]
+    fn every_shader_keeps_the_community_sources() {
+        let mut look = look();
+        for name in PROGRAMS {
+            assert_eq!(
+                look.shader(name, "void main() {}", "void main() {}"),
+                None,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_model_keeps_the_community_geometry_and_material() {
+        let mut look = look();
+        for id in [
+            "unit.citizen@ancient",
+            "bld.city_centre@any",
+            "projectile.arrow",
+            "kit.lift_engine",
+            "kit.drop_pod_open",
+        ] {
+            let model = ModelLook {
+                id: id.to_owned(),
+                spec: Arc::new(ModelSpec { parts: Vec::new() }),
+                scale: 1.0,
+            };
+            assert!(look.model(&model).is_none(), "{id}");
+        }
+    }
+}

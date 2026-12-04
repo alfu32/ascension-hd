@@ -1,0 +1,5 @@
+# Copyright (c) 2026 alfu32. All rights reserved. See LICENSE in the repository root.
+# The public game's toolchain (its app/rust-toolchain.toml).
+[toolchain]
+channel = "1.99.1"
+components = ["clippy", "rustfmt"]
