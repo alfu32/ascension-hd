@@ -12,3 +12,4 @@ control (task 200).
 | HD-4 | `HD-4-models.md` | `hd/4-models` | Claude agent (Opus) | in progress | owner 2026-12-04; first pass: terrain materials, nine key models, PBR-like materials, LOD; on 0.177.0-hd.3 |
 | HD-5 | recorded sound | `hd/5-sound` | — | queued after HD-1; sources need the owner | owner 2026-12-04 |
 | HD-6 | direct control in HD | `hd/6-direct-control` | — | after public task 200 and HD-2 | owner 2026-12-04 |
+| HD-3b | sharp cloud layer seen from ground, orbit and the star-system view (one texture, cheap) | `hd/3b-clouds` | — | after public task 207 | owner 2026-12-04: clouds visible from space |
