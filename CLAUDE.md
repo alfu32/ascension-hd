@@ -28,6 +28,8 @@ unchanged.
   reference for the bolt look; say "energy bolts with a glowing core"), the pinned toolchain,
   graphics threading, the gate, the copyright header, the licences, and closing windows only
   through the application.
+- **`unsafe`** is allowed in the HD program's drawing code, as in the public `rom-app` and
+  `rom-render` (raylib calls the safe API lacks), each block with a one-line SAFETY reason.
 - **Hooks first.** If an HD feature needs a hook the public crates do not have, add it in the
   public repository first, as a public task, with a default that changes nothing for the
   community edition. Then pin the release that carries it.
