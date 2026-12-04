@@ -46,8 +46,9 @@ impl Level {
     pub fn from_setting(value: Option<&str>) -> Level {
         match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
             Some("off" | "0" | "no" | "false" | "none") => Level::Off,
-            Some("light" | "low" | "down" | "half") => Level::Light,
-            _ => Level::Full,
+            Some("full" | "heavy" | "high" | "all") => Level::Full,
+            // Light by default: full weather is over the frame budget on small cards (HD-3).
+            _ => Level::Light,
         }
     }
 
@@ -743,7 +744,8 @@ mod tests {
 
     #[test]
     fn the_settings_parse() {
-        assert_eq!(Level::from_setting(None), Level::Full);
+        assert_eq!(Level::from_setting(None), Level::Light);
+        assert_eq!(Level::from_setting(Some("full")), Level::Full);
         assert_eq!(Level::from_setting(Some(" OFF ")), Level::Off);
         assert_eq!(Level::from_setting(Some("light")), Level::Light);
         assert_eq!(Level::from_setting(Some("heavy")), Level::Full);
