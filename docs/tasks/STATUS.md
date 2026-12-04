@@ -13,3 +13,4 @@ control (task 200).
 | HD-5 | `HD-5-sound.md` | `hd/5-sound` | Claude agent (Opus) | queued | owner 2026-12-04: CC0 sounds only; starts when a build slot frees |
 | HD-6 | direct control in HD | `hd/6-direct-control` | — | after public task 200 and HD-2 | owner 2026-12-04 |
 | HD-3b | sharp cloud layer seen from ground, orbit and the star-system view (one texture, cheap) | `hd/3b-clouds` | — | after public task 207 | owner 2026-12-04: clouds visible from space |
+| HD-7 | Linux packages: snap and AppImage like the public game, built from the same runner image; the bare CI binary of 0.177.0-hd.2 (ubuntu-24.04) drew no picture on the owner's machine (local builds fine; hd.4 moves the CI to 22.04 with a draw check) | `hd/7-packages` | — | later (owner 2026-12-05: "we'll fix it when we'll fix it") | owner 2026-12-05 |
