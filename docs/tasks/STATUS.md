@@ -6,8 +6,8 @@ control (task 200).
 
 | Task | Card | Branch | Implementer | State | Notes |
 | --- | --- | --- | --- | --- | --- |
-| HD-1 | `HD-1-program.md` | `hd/1-program` | Claude agent (Opus) | in progress | owner 2026-12-04; public hooks released in 0.177.0 |
-| HD-2 | tracers and energy bolts | `hd/2-tracers` | — | queued after HD-1 | owner 2026-12-04 |
+| HD-1 | `HD-1-program.md` | `hd/1-program` | Claude agent (Opus) | merged (0.177.0-hd.1) | public pin 0.177.0; 0 differing pixels against the public binary in three scenes; network match with a community client, 0 desyncs; gate green. Public gaps for later: `--version` and error prefix say rise-of-man, X window class rise-of-man |
+| HD-2 | tracers and energy bolts | `hd/2-tracers` | — | next | owner 2026-12-04 |
 | HD-3 | weather and fog | `hd/3-weather` | — | queued after HD-1 | owner 2026-12-04 |
 | HD-4 | models and textures | `hd/4-models` | — | queued after HD-1 | owner 2026-12-04 |
 | HD-5 | recorded sound | `hd/5-sound` | — | queued after HD-1; sources need the owner | owner 2026-12-04 |
