@@ -1,6 +1,6 @@
 // Copyright (c) 2026 alfu32. All rights reserved. See LICENSE in the repository root.
-//! Weather and fog (HD-3), from the match time and the place looked at only
-//! ([`super::weather`]).
+//! Weather and fog (HD-3), from the match's seed, time, wind and season and the place looked at
+//! only ([`super::weather`]); none on a body without air.
 //!
 //! - **In the game's programs** (terrain, sea, features, models, grass, stains; the `shader`
 //!   hook): per-pixel distance fog and mist in the low ground, coloured by the sky and the sun;
@@ -19,7 +19,7 @@
 //! ([`super::weather::WEATHER_SETTING`]).
 
 use rom_app::rom_render::raylib::prelude::{RaylibHandle, RaylibThread};
-use rom_app::rom_render::{Atmosphere, FrameContext, ShaderSource, TileKind, WorldPass, sky};
+use rom_app::rom_render::{Atmosphere, FrameContext, ShaderSource, TileKind, Wind, WorldPass, sky};
 
 use super::ShaderEdit;
 use super::block::{Block, UniformBlock};
@@ -30,10 +30,11 @@ use super::weather::{self, Conditions, Level, Place, Show, Strike, smoothstep};
 /// The GLSL pieces inserted into the game's programs.
 const WEATHER_GLSL: &str = include_str!("../../../../assets/shaders/weather.glsl");
 
-/// The match seed the schedule is drawn from. The public frame context carries no match seed yet
-/// (a missing hook, reported with HD-3), so every match shares one schedule; the weather is still
-/// the same for every player of a match at the same tick and place.
-pub const SEED_STANDIN: u32 = 0x00A5_CE70;
+/// The schedule's seed from the match's seed (the frame's, the same for every player of the
+/// match): both halves folded together.
+pub fn schedule_seed(match_seed: u64) -> u32 {
+    (match_seed ^ (match_seed >> 32)) as u32
+}
 
 /// Height above sea level up to which mist lies thick, tiles (the land's relief is 5 tiles).
 const LOWLAND: f32 = 1.0;
@@ -41,15 +42,28 @@ const LOWLAND: f32 = 1.0;
 pub const CLOUD_HEIGHT: f32 = 34.0;
 /// Size of the clouds' features: noise lattice cells a tile.
 const CLOUD_SCALE: f32 = 1.0 / 15.0;
-/// How fast the clouds drift, tiles a game second, and which way (fixed to the planet).
+/// How fast the clouds drift, tiles a game second. Which way is fixed to the planet for the
+/// match ([`cloud_drift`]): the pattern of the clouds is one for the whole planet, so it cannot
+/// turn with the wind of the place looked at.
 const CLOUD_SPEED: f32 = 1.4;
-const WIND: [f32; 3] = [0.8, 0.12, -0.59];
+
+/// The way the clouds drift over the planet in the match of `seed`: a unit direction, not
+/// along the planet's axis.
+pub fn cloud_drift(seed: u32) -> [f32; 3] {
+    let angle = glow::noise(seed, 0xC10D) * std::f32::consts::TAU;
+    normalize([angle.cos(), 0.15, angle.sin()])
+}
+
+/// The wind that drives what falls and blows at the place whose up is `up`: the frame's wind
+/// along the ground there, tiles a game second (a breeze about 1, a gale about 4).
+pub fn ground_wind(wind: &Wind, up: [f32; 3]) -> [f32; 3] {
+    scale(wind.along(up), 0.6 + 4.0 * wind.strength.clamp(0.0, 1.0))
+}
 
 /// The HD weather: its setting, its uniform block and the meshes it draws each frame.
 pub struct Weather {
     level: Level,
     show: Option<Show>,
-    seed: u32,
     block: Option<UniformBlock>,
     /// What the frame's weather is, from the stage before the world to the one after it.
     view: Option<View>,
@@ -63,7 +77,6 @@ impl Default for Weather {
         Weather {
             level: Level::Full,
             show: None,
-            seed: SEED_STANDIN,
             block: None,
             view: None,
             mesh: Mesh::default(),
@@ -113,12 +126,13 @@ impl Weather {
         if self.level == Level::Off || self.block.is_none() {
             return;
         }
+        let seed = schedule_seed(frame.seed);
         match stage {
             Atmosphere::BeforeWorld => {
-                self.view = View::of(frame, self.level, self.show, self.seed);
+                self.view = View::of(frame, self.level, self.show, seed);
                 let storm = self.view.as_ref().map_or(0.0, |v| v.now.storm);
                 weather::strikes(
-                    self.seed,
+                    seed,
                     frame.render_tick,
                     frame.target,
                     storm,
@@ -127,7 +141,7 @@ impl Weather {
                 let block = match &mut self.view {
                     Some(view) => {
                         view.light_up(&self.strikes, frame);
-                        view.block(self.seed)
+                        view.block(seed)
                     }
                     None => Block::off(),
                 };
@@ -141,7 +155,7 @@ impl Weather {
                 };
                 self.mesh.begin(frame.eye, view.up);
                 view.veil(&mut self.mesh, frame);
-                view.fill(&mut self.mesh, frame, self.seed, &self.strikes);
+                view.fill(&mut self.mesh, frame, seed, &self.strikes);
                 glow::draw(world, &self.mesh);
             }
         }
@@ -266,12 +280,16 @@ pub struct View {
     pub match_seconds: f32,
     /// The planet's radius.
     pub radius: f32,
+    /// The wind along the ground at the point looked at, tiles a game second
+    /// ([`ground_wind`]).
+    pub wind: [f32; 3],
 }
 
 impl View {
-    /// The weather of `frame`, or `None` where there is none: not a planet, or space.
+    /// The weather of `frame`, or `None` where there is none: not a planet, a body without
+    /// air, or space.
     pub fn of(frame: &FrameContext, level: Level, show: Option<Show>, seed: u32) -> Option<View> {
-        if !frame.planet || level == Level::Off || frame.planet_radius <= 0.0 {
+        if !frame.planet || !frame.air || level == Level::Off || frame.planet_radius <= 0.0 {
             return None;
         }
         let (land, ground) = match frame.ground {
@@ -288,6 +306,7 @@ impl View {
             dir: up,
             land,
             height: ground,
+            winter: weather::winter(frame.season.local),
         };
         let mut now = weather::conditions_or(show, seed, frame.render_tick, &place, sun_height);
         let amount = level.amount();
@@ -319,6 +338,7 @@ impl View {
             seconds: frame.time,
             match_seconds: (frame.render_tick / weather::TICKS_PER_SECOND) as f32,
             radius,
+            wind: ground_wind(&frame.wind, up),
         };
         view.fog = view.fog_colour();
         Some(view)
@@ -385,7 +405,7 @@ impl View {
         let glow = sky.glow.map(|v| v * sky.glow_strength * 0.6);
         let sun_white = [1.0, 0.92, 0.75].map(|v| v * 0.3 * self.day);
         let drift = scale(
-            normalize(WIND),
+            cloud_drift(seed),
             self.match_seconds * CLOUD_SPEED * CLOUD_SCALE,
         );
         let cover = c.cloud.max(c.storm);
@@ -495,7 +515,7 @@ impl View {
             eye: frame.eye,
             distance: self.distance,
         };
-        let wind = precip::project(scale(normalize(WIND), CLOUD_SPEED * 2.0), self.up);
+        let wind = precip::project(self.wind, self.up);
         let light = self.day.max(0.6 * self.flash);
         let falling = self.near;
         let t = self.seconds;
@@ -589,6 +609,9 @@ void main() {
                 height: 1.0,
                 altitude: 29.0,
             }),
+            seed: 42,
+            air: true,
+            wind: Wind::at(42, tick),
             ..FrameContext::default()
         }
     }
@@ -606,6 +629,11 @@ void main() {
             altitude: 10.0,
         });
         assert_eq!(View::of(&airless, Level::Full, Some(Show::Rain), 1), None);
+        let moon = FrameContext {
+            air: false,
+            ..planet_frame(100.0)
+        };
+        assert_eq!(View::of(&moon, Level::Full, Some(Show::Storm), 1), None);
         let rain = Some(Show::Rain);
         assert_eq!(View::of(&planet_frame(1.0), Level::Off, rain, 1), None);
         let mut weather = Weather::default();
@@ -622,6 +650,37 @@ void main() {
             assert_eq!(a.block(42), b.block(42));
             assert!(a.block(42).is_on());
         }
+    }
+
+    #[test]
+    fn the_seed_wind_and_season_come_from_the_frame() {
+        assert_eq!(schedule_seed(7), 7);
+        assert_ne!(schedule_seed(1 << 40), schedule_seed(0));
+        assert_ne!(cloud_drift(1), cloud_drift(2));
+        assert!((length(cloud_drift(9)) - 1.0).abs() < 1e-5);
+        // The rain leans with the frame's wind, along the ground.
+        let mut calm = planet_frame(10.0);
+        calm.wind = Wind {
+            bearing_deg: 0.0,
+            strength: 0.0,
+        };
+        let mut gale = planet_frame(10.0);
+        gale.wind = Wind {
+            bearing_deg: 90.0,
+            strength: 1.0,
+        };
+        let a = View::of(&calm, Level::Full, Some(Show::Rain), 1).unwrap();
+        let b = View::of(&gale, Level::Full, Some(Show::Rain), 1).unwrap();
+        assert!(length(b.wind) > 4.0 * length(a.wind));
+        assert!(dot(b.wind, b.up).abs() < 1e-4, "along the ground");
+        // Winter at the place looked at reaches the schedule.
+        let mut deep_winter = planet_frame(10.0);
+        deep_winter.season.local = 0.75;
+        let mut summer = planet_frame(10.0);
+        summer.season.local = 0.25;
+        let w = View::of(&deep_winter, Level::Full, None, 1).unwrap();
+        let s = View::of(&summer, Level::Full, None, 1).unwrap();
+        assert!(w.now.snow_cover >= s.now.snow_cover);
     }
 
     #[test]

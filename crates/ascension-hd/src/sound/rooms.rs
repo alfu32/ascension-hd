@@ -6,7 +6,9 @@
 //! - one that blocks sight and that no ground unit enters is rock (mountains): a longer reverb
 //!   with an echo;
 //! - every other ground or water terrain is open land;
-//! - space has no reverb.
+//! - space has no reverb;
+//! - among buildings the room is a city's ([`Room::City`]), from how built up the place looked
+//!   at is (the game's `Surroundings::built_up`), whatever the terrain under it.
 //!
 //! The rules are built on a thread of their own when the sound device first opens; until they
 //! are, and for a terrain they do not know, the reverb is open land's.
@@ -26,6 +28,9 @@ pub enum Room {
     Forest,
     /// Rock and cliffs: a longer reverb with an echo.
     Rock,
+    /// Among buildings: bright, close reflections off hard walls and a short slap back. No
+    /// terrain gives it; the stage blends it in as the place is built up.
+    City,
     /// Space: no reverb.
     Space,
 }
