@@ -36,12 +36,13 @@ mod tests {
     }
 
     #[test]
-    fn the_sounds_keep_the_community_defaults() {
-        let sound = edition().sound;
+    fn the_sounds_are_the_recordings_with_the_reverb() {
+        // As the HD program starts them, unless `ASCENSION_HD_SOUND` turns them down.
+        let sound = sound::sound_for(sound::SoundSetting::Full);
         assert!(
-            sound.overrides.is_empty(),
-            "no recorded sound replaces a generated one yet"
+            sound.overrides.len() > 300,
+            "recorded sounds replace generated ones"
         );
-        assert!(sound.stage.is_none(), "no mixer stage yet");
+        assert!(sound.stage.is_some(), "the reverb by surroundings");
     }
 }

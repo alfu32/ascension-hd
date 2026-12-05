@@ -172,6 +172,7 @@ dependencies = [
  "rom-app",
  "rom-match",
  "rom-models",
+ "rom-rules",
 ]
 
 [[package]]

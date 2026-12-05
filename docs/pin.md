@@ -1,13 +1,14 @@
 # Moving the pin
 
 The HD program builds on the public game's crates at one release tag of
-`https://github.com/alfu32/ascension`. The tag is written three times in the root `Cargo.toml`:
+`https://github.com/alfu32/ascension`. The tag is written several times in the root
+`Cargo.toml`:
 
-- `rom-app` in `[workspace.dependencies]`;
+- `rom-app`, `rom-match`, `rom-rules` and `rom-models` in `[workspace.dependencies]`;
 - `gpui-component` and `xattr` in `[patch.crates-io]` (the public workspace's vendored patches,
   taken from the same tag).
 
-All three must name the same tag.
+All of them must name the same tag.
 
 ## Steps
 
@@ -20,7 +21,7 @@ All three must name the same tag.
    - the native packages its `.github/workflows/ci.yml` installs (copy them to this repository's
      workflow).
 3. In one commit of its own, and nothing else in it:
-   - replace the tag in the three places in `Cargo.toml`;
+   - replace the tag in every place in `Cargo.toml`;
    - set `version` in `[workspace.package]` to `<new public version>-hd.1`;
    - start the lockfile from the public one, so every shared crate has the public game's exact
      version: `git -C <public checkout> show <tag>:app/Cargo.lock > Cargo.lock`, then

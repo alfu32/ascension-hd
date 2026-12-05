@@ -1,6 +1,6 @@
 # Copyright (c) 2026 alfu32. All rights reserved. See LICENSE in the repository root.
 # The HD program on the public game's crates, pinned to one public release tag. Moving the pin is
-# a commit of its own (docs/pin.md): the tag below appears three times and must stay the same.
+# a commit of its own (docs/pin.md): every tag below must stay the same.
 [workspace]
 members = ["crates/ascension-hd"]
 resolver = "3"
@@ -17,8 +17,11 @@ publish = false
 # The game: `rom_app::run(Edition)`, with `rom_render`, `rom_audio` and raylib re-exported, so
 # their versions always match the game's (public docs/hd-seams.md).
 rom-app = { git = "https://github.com/alfu32/ascension", tag = "0.177.0" }
-# Tests only (HD-4): the game's rules and composed models, to check the HD models against them.
+# The game's rules: the terrains the reverb follows (HD-5), and in tests the composed models the
+# HD models are checked against (HD-4).
 rom-match = { git = "https://github.com/alfu32/ascension", tag = "0.177.0" }
+rom-rules = { git = "https://github.com/alfu32/ascension", tag = "0.177.0" }
+# Tests only (HD-4): the game's composed models.
 rom-models = { git = "https://github.com/alfu32/ascension", tag = "0.177.0" }
 
 # The public workspace's own patches, taken from the same tag: the vendored gpui-component 0.5.1
