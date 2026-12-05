@@ -1,0 +1,166 @@
+# Copyright (c) 2026 alfu32. All rights reserved. See LICENSE in the repository root.
+# The HD release matrix (owner, 2026-12-05): built only for an HD tag (`<public version>-hd.<n>`,
+# equal to `version` in Cargo.toml) or by hand, so everyday pushes run the quick gate alone
+# (ci.yml). Every build is a private artefact of this repository; nothing is published.
+#
+# Linux x86_64 and aarch64 (ubuntu-22.04, as the public game's release), Windows x64 and arm64
+# (static C runtime), macOS arm64 and x86_64. Each job builds the release binary, checks its
+# version from another folder, and packs it with the licences. Linux also checks that a short
+# match draws a picture under a virtual display.
+name: Release
+
+on:
+  push:
+    tags: ['[0-9]+.[0-9]+.[0-9]+-hd.[0-9]+']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        name: The tag is the version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            test "$GITHUB_REF_NAME" = "$version" || { echo "tag $GITHUB_REF_NAME != version $version"; exit 1; }
+          fi
+
+  linux:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { arch: aarch64, runner: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Native dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends cmake clang libclang-dev pkg-config \
+            libfontconfig1-dev libfreetype6-dev libx11-dev libxcursor-dev libxrandr-dev \
+            libxinerama-dev libxi-dev libgl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libasound2-dev \
+            xvfb imagemagick
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.99.1'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+      - run: cargo build --release --locked -p ascension-hd
+      - name: The game draws a picture
+        run: |
+          # The 0.177.0-hd.2 binary built on ubuntu-24.04 drew nothing on the owner's machine
+          # (every framebuffer incomplete): no release unless a short match draws a real picture.
+          xvfb-run -a -s "-screen 0 1280x800x24" timeout 300 target/release/ascension-hd \
+            --seed 1 --players 2 --ai none --mute --size 640x400 --after 8 \
+            --screenshot "$PWD/smoke.png" 2>&1 | tee smoke.log
+          ! grep -q "incomplete attachment" smoke.log
+          sd=$(identify -format '%[fx:standard_deviation]' smoke.png)
+          echo "picture standard deviation $sd"
+          python3 -c "import sys; sys.exit(0 if float('$sd') > 0.02 else 1)"
+      - name: Pack
+        run: |
+          out="ascension-hd-${{ needs.version.outputs.version }}-${{ matrix.target }}"
+          mkdir -p "dist/$out"
+          cp target/release/ascension-hd LICENSE THIRD-PARTY-NOTICES.md "dist/$out/"
+          tar -C dist -czf "dist/$out.tar.gz" "$out"
+          (cd dist && sha256sum "$out.tar.gz" > "$out.tar.gz.sha256")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ascension-hd-${{ needs.version.outputs.version }}-${{ matrix.target }}
+          path: dist/*.tar.gz*
+          if-no-files-found: error
+          retention-days: 90
+
+  desktop:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-2022, target: x86_64-pc-windows-msvc }
+          - { runner: windows-11-arm, target: aarch64-pc-windows-msvc }
+          - { runner: macos-26, target: aarch64-apple-darwin }
+          - { runner: macos-15-intel, target: x86_64-apple-darwin }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.99.1'
+      - name: Windows compiler, static C runtime, libclang and the GPUI shader compiler
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          "RUSTFLAGS=-C target-feature=+crt-static" >> $env:GITHUB_ENV
+          # CMake >= 3.15 selects its own MSVC runtime; Rust's /MT flag alone is not enough for raylib.
+          $toolchain = (Join-Path $env:GITHUB_WORKSPACE 'packaging/windows/static-crt.cmake').Replace('\','/')
+          "CMAKE_TOOLCHAIN_FILE=$toolchain" >> $env:GITHUB_ENV
+          $llvm = Join-Path $env:ProgramFiles 'LLVM\bin'
+          if (-not (Test-Path "$llvm\libclang.dll")) { throw 'LLVM libclang.dll is required for raylib bindgen' }
+          "LIBCLANG_PATH=$llvm" >> $env:GITHUB_ENV
+          $fxc = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin' -Recurse -Filter fxc.exe |
+            Where-Object { $_.FullName -match '\\x64\\' } | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $fxc) { throw 'Windows SDK fxc.exe is required by GPUI shaders' }
+          "GPUI_FXC_PATH=$($fxc.FullName)" >> $env:GITHUB_ENV
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+      - name: Build
+        shell: bash
+        run: cargo build --release --locked -p ascension-hd
+      - name: Check the version from another folder
+        shell: bash
+        run: |
+          exe=""; [ "$RUNNER_OS" = Windows ] && exe=.exe
+          bin="$GITHUB_WORKSPACE/target/release"
+          cd "$RUNNER_TEMP"
+          "$bin/ascension-hd$exe" --version | tee version.txt
+          grep -Eq '[0-9]+\.[0-9]+\.[0-9]+' version.txt
+      - name: Pack
+        shell: bash
+        run: |
+          exe=""; [ "$RUNNER_OS" = Windows ] && exe=.exe
+          out="ascension-hd-${{ needs.version.outputs.version }}-${{ matrix.target }}"
+          mkdir -p "dist/$out"
+          cp "target/release/ascension-hd$exe" LICENSE THIRD-PARTY-NOTICES.md "dist/$out/"
+          cd dist
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z a -tzip "$out.zip" "$out" > /dev/null
+            sha256sum "$out.zip" > "$out.zip.sha256"
+          else
+            tar -czf "$out.tar.gz" "$out"
+            shasum -a 256 "$out.tar.gz" > "$out.tar.gz.sha256"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ascension-hd-${{ needs.version.outputs.version }}-${{ matrix.target }}
+          path: |
+            dist/*.zip*
+            dist/*.tar.gz*
+          if-no-files-found: error
+          retention-days: 90

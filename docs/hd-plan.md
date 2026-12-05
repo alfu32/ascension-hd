@@ -85,7 +85,7 @@ in parallel, within the memory budget.
   on), through the sound hook.
 - **Surroundings.** Reverb by surroundings (open land, city, forest, space has none), and
   distance filtering.
-- **Sources:** our own recordings, CC0, or bought libraries whose licence allows a sold game.
+- **Sources (owner, 2026-12-04): CC0 sounds only.**
   Each is recorded in `THIRD-PARTY-NOTICES.md`.
 - **Mixing.** Loudness matched to the community mix (−16 LUFS programme level), so that HD
   players are not louder.

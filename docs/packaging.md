@@ -48,9 +48,14 @@ portable archives do.
 
 ## Builds
 
-- **CI** (`.github/workflows/ci.yml`): the gate on Linux for every push and pull request; on a
-  tag, also the release binary, kept as a workflow artefact of this private repository. No
-  public release is made.
+- **CI** (`.github/workflows/ci.yml`): the quick gate on Linux for every push, pull request and
+  tag; it never waits for the release builds.
+- **Release** (`.github/workflows/release.yml`, owner 2026-12-05): only for an HD tag, or by
+  hand (`gh workflow run release.yml --ref <branch>`). It builds for Linux x86_64 and aarch64
+  (ubuntu-22.04), Windows x64 and arm64 (static C runtime) and macOS arm64 and x86_64, checks
+  each binary's version from another folder, and on Linux checks that a short match under a
+  virtual display draws a real picture. Each archive, with the licences, is a workflow
+  artefact of this private repository (90 days). No public release is made.
 - **Steam (later):** one depot each for Linux x86_64 and Windows x64, holding the binary,
   `assets/` and the licences. The Steam build is made from a tag by the CI, signed on Windows
   as the public game is.

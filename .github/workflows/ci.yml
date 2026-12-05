@@ -1,7 +1,7 @@
 # Copyright (c) 2026 alfu32. All rights reserved. See LICENSE in the repository root.
-# The gate on Linux for every push and pull request; on a version tag (no `v` prefix, equal to
-# `version` in Cargo.toml, e.g. 0.177.0-hd.1) also the release binary, kept as an artefact of
-# this private repository's run. Nothing is published (CLAUDE.md, docs/packaging.md).
+# The quick gate on Linux for every push, pull request and version tag. The release builds for
+# every platform run only for a tag, in release.yml, so checking a change never waits for them.
+# Nothing is published (CLAUDE.md, docs/packaging.md).
 name: CI
 
 on:
@@ -52,39 +52,3 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
-
-  binary:
-    if: github.ref_type == 'tag'
-    needs: gate
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@v4
-      - name: The tag is the version
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
-          test "$GITHUB_REF_NAME" = "$version" || { echo "tag $GITHUB_REF_NAME != version $version"; exit 1; }
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: '1.99.1'
-      - name: Native dependencies
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends cmake clang libclang-dev pkg-config \
-            libfontconfig1-dev libfreetype6-dev libx11-dev libxcursor-dev libxrandr-dev \
-            libxinerama-dev libxi-dev libgl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libwayland-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libasound2-dev
-      - run: cargo build --release --locked -p ascension-hd
-      - name: Stage the binary and the licences
-        run: |
-          out="ascension-hd-${GITHUB_REF_NAME}-x86_64-unknown-linux-gnu"
-          mkdir -p "dist/$out"
-          cp target/release/ascension-hd LICENSE THIRD-PARTY-NOTICES.md "dist/$out/"
-          tar -C dist -czf "dist/$out.tar.gz" "$out"
-          sha256sum "dist/$out.tar.gz" > "dist/$out.tar.gz.sha256"
-      # A private artefact of this run, readable only by the repository's collaborators.
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ascension-hd-${{ github.ref_name }}-linux-x86_64
-          path: dist/*.tar.gz*
-          retention-days: 90
