@@ -60,7 +60,7 @@ jobs:
             libfontconfig1-dev libfreetype6-dev libx11-dev libxcursor-dev libxrandr-dev \
             libxinerama-dev libxi-dev libgl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libasound2-dev \
-            xvfb imagemagick
+            xvfb x11-utils imagemagick xkb-data libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: '1.99.1'
@@ -72,9 +72,34 @@ jobs:
         run: |
           # The 0.177.0-hd.2 binary built on ubuntu-24.04 drew nothing on the owner's machine
           # (every framebuffer incomplete): no release unless a short match draws a real picture.
-          xvfb-run -a -s "-screen 0 1280x800x24" timeout 300 target/release/ascension-hd \
+          # As the public release's check: a virtual display with software Vulkan and GL (mesa),
+          # and a property change that wakes GPUI, which without a window manager reads the
+          # events of its first map only when another event arrives.
+          Xvfb :97 -screen 0 1280x800x24 -ac -noreset &
+          sleep 2
+          (cd /tmp && env -u WAYLAND_DISPLAY DISPLAY=:97 "$GITHUB_WORKSPACE/target/release/ascension-hd" \
             --seed 1 --players 2 --ai none --mute --size 640x400 --after 8 \
-            --screenshot "$PWD/smoke.png" 2>&1 | tee smoke.log
+            --screenshot "$GITHUB_WORKSPACE/smoke.png") > smoke.log 2>&1 &
+          pid=$!
+          window=""
+          for i in $(seq 1 120); do
+            window=$(DISPLAY=:97 xwininfo -root -tree 2>/dev/null | grep -E '"(rise-of-man|ascension-hd)"' | awk '{print $1}' | head -1)
+            [ -n "$window" ] && break
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 0.5
+          done
+          echo "window: $window"
+          test -n "$window" || { cat smoke.log; exit 1; }
+          DISPLAY=:97 xprop -id "$window" -f _ASCENSION_WAKE 8s -set _ASCENSION_WAKE 1
+          status=0
+          if timeout 300 tail --pid="$pid" -f /dev/null; then
+            wait "$pid" || status=$?
+          else
+            status=124; kill "$pid" 2>/dev/null || true
+          fi
+          cat smoke.log
+          echo "exit status: $status"
+          test "$status" = 0
           ! grep -q "incomplete attachment" smoke.log
           sd=$(identify -format '%[fx:standard_deviation]' smoke.png)
           echo "picture standard deviation $sd"
