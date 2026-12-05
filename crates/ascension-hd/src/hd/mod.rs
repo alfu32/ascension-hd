@@ -11,17 +11,22 @@
 //! | [`block`] | the uniform block the weather reaches the game's programs through | HD-3 |
 //! | [`post`] | `post_process`: bloom and grading | HD-2, HD-3 |
 //! | [`glow`] | soft light drawn into the world (used by [`shots`]) | HD-2 |
-//! | [`models`] | `model`: meshes and materials | HD-4 |
+//! | [`models`] | `model` and `shader`: meshes, materials and the ground | HD-4 |
+//! | [`bake`], [`figure`], [`detail`], [`shapes`] | the HD geometry of the replaced models | HD-4 |
 //!
 //! Shader replacements (`shader`) are chained: each module sees the sources as the modules
 //! before it left them, so the terrain can take HD-4's materials and HD-3's fog.
 
 pub mod atmosphere;
+pub mod bake;
 pub mod block;
+pub mod detail;
+pub mod figure;
 pub mod glow;
 pub mod models;
 pub mod post;
 pub mod precip;
+pub mod shapes;
 pub mod shots;
 pub mod weather;
 
@@ -147,7 +152,7 @@ mod tests {
             shots: shots::Tracers::default(),
             atmosphere: atmosphere::Weather::default(),
             post: post::Post::default(),
-            models: models::Models,
+            models: models::Models::default(),
         }
     }
 
@@ -178,11 +183,11 @@ mod tests {
     }
 
     #[test]
-    fn every_model_keeps_the_community_geometry_and_material() {
+    fn models_keep_the_community_geometry_until_the_model_program_is_edited() {
         let mut look = look();
         for id in [
-            "unit.citizen@ancient",
-            "bld.city_centre@any",
+            "unit.citizen@any",
+            "bld.city@ancient",
             "projectile.arrow",
             "kit.lift_engine",
             "kit.drop_pod_open",
