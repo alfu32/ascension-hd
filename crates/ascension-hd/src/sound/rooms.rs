@@ -10,11 +10,12 @@
 //! - among buildings the room is a city's ([`Room::City`]), from how built up the place looked
 //!   at is (the game's `Surroundings::built_up`), whatever the terrain under it.
 //!
-//! The rules are built on a thread of their own when the sound device first opens; until they
-//! are, and for a terrain they do not know, the reverb is open land's.
+//! The rules are read on a thread of their own when the sound device first opens
+//! ([`crate::rules::learn`]); until they are, and for a terrain they do not know, the reverb is
+//! open land's.
 
 use std::collections::BTreeMap;
-use std::sync::{Once, OnceLock};
+use std::sync::OnceLock;
 
 use rom_rules::{Layer, Rules};
 
@@ -36,7 +37,7 @@ pub enum Room {
 }
 
 /// The room of each terrain, by definition id: the rules' (learned once a process, see
-/// [`learn_terrains`]) or a given table. Read from the audio thread without locking.
+/// [`crate::rules::learn`]) or a given table. Read from the audio thread without locking.
 #[derive(Default)]
 pub struct Rooms {
     given: Option<BTreeMap<u32, Room>>,
@@ -61,26 +62,12 @@ impl Rooms {
     }
 }
 
-/// The rooms of the rules' terrains, once [`learn_terrains`] has run.
+/// The rooms of the rules' terrains, once [`crate::rules::learn`] has read them.
 static LEARNED: OnceLock<BTreeMap<u32, Room>> = OnceLock::new();
 
-/// Builds the rules on a thread of its own and learns the room of every terrain; only the first
-/// call does anything.
-pub fn learn_terrains() {
-    static START: Once = Once::new();
-    START.call_once(|| {
-        let spawned = std::thread::Builder::new()
-            .name("hd-sound-rooms".to_owned())
-            .spawn(|| match rom_match::content::load_rules() {
-                Ok(rules) => {
-                    let _ = LEARNED.set(classify(&rules));
-                }
-                Err(e) => eprintln!("ascension-hd: no reverb by terrain ({e})"),
-            });
-        if let Err(e) = spawned {
-            eprintln!("ascension-hd: no reverb by terrain ({e})");
-        }
-    });
+/// Keeps the rooms read from the rules; the first set stays.
+pub fn set_learned(rooms: BTreeMap<u32, Room>) {
+    let _ = LEARNED.set(rooms);
 }
 
 /// The room of every terrain of `rules`, from its layer, whether it blocks sight and whether a

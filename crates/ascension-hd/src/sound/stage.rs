@@ -11,11 +11,14 @@
 //!   the room's length, darkness and level ([`Acoustics::of`]); off rock, also an echo.
 //! - **Distance:** a one-pole low-pass whose corner falls from open (near the ground) to 3 kHz
 //!   (far above it); the reverb grows a little with the distance.
+//! - **Engine:** the unit under direct control's engine up close joins the units' sound, dry
+//!   ([`super::engine`], HD-6).
 //! - Changes of surroundings glide over about a third of a second. The callback never
 //!   allocates, locks or blocks: every buffer is made in [`HdMix::new`].
 
 use rom_app::rom_audio::{Category, MixStage, Surroundings};
 
+use super::engine::Engine;
 use super::rooms::{Room, Rooms};
 
 /// The low-pass corner near the ground, Hz: at or above it the low-pass is off.
@@ -114,6 +117,8 @@ pub struct HdMix {
     rooms: Rooms,
     target: Acoustics,
     lanes: [Lane; 2],
+    /// The engine of the unit under direct control, up close (HD-6).
+    engine: Engine,
 }
 
 impl HdMix {
@@ -124,6 +129,7 @@ impl HdMix {
             rooms,
             target: open,
             lanes: [Lane::new(rate, open), Lane::new(rate, open)],
+            engine: Engine::new(),
         }
     }
 
@@ -144,6 +150,10 @@ impl MixStage for HdMix {
             Category::Environment | Category::Announcements => return,
         };
         lane.process(block, &self.target, rate);
+        if category == Category::Units {
+            // Close and dry, after the reverb; the units' volume and ducking still apply.
+            self.engine.mix(block, rate);
+        }
     }
 
     fn surroundings(&mut self, surroundings: &Surroundings) {

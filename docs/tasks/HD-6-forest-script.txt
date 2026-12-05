@@ -1,0 +1,11 @@
+# HD-6: trees close and far, to compare the public tree fade (public task 204) in HD and in
+# the community edition. Seed 1, Information age; the match is paused at tick 30. Close: as
+# written; middle: without the line at tick 12; far (the opening view of the city with its
+# grove behind it): without both wheel lines.
+#   ROM_STILL_CLOCK=100 ascension-hd --universe --seed 1 --players 2 --ai none --sun fixed \
+#     --size 1600x900 --mute --script docs/tasks/HD-6-forest-script.txt --after 6 \
+#     --screenshot <file>.png
+0 grant-age age.information
+2 cam wheel 5 715,262
+12 cam wheel 3 760,300
+30 hud top 3

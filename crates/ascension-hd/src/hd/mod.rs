@@ -13,6 +13,8 @@
 //! | [`glow`] | soft light drawn into the world (used by [`shots`]) | HD-2 |
 //! | [`models`] | `model` and `shader`: meshes, materials and the ground | HD-4 |
 //! | [`bake`], [`figure`], [`detail`], [`shapes`] | the HD geometry of the replaced models | HD-4 |
+//! | [`direct`] | `shots` and `post_process`: view model, flash, recoil, shake, blur, engine cue | HD-6 |
+//! | [`viewmodel`] | the weapons and the cockpit of direct control | HD-6 |
 //!
 //! Shader replacements (`shader`) are chained: each module sees the sources as the modules
 //! before it left them, so the terrain can take HD-4's materials and HD-3's fog.
@@ -21,6 +23,7 @@ pub mod atmosphere;
 pub mod bake;
 pub mod block;
 pub mod detail;
+pub mod direct;
 pub mod figure;
 pub mod glow;
 pub mod models;
@@ -28,6 +31,7 @@ pub mod post;
 pub mod precip;
 pub mod shapes;
 pub mod shots;
+pub mod viewmodel;
 pub mod weather;
 
 use rom_app::rom_render::raylib::prelude::{RaylibHandle, RaylibThread, RenderTexture2D};
@@ -42,6 +46,7 @@ pub struct HdLook {
     atmosphere: atmosphere::Weather,
     post: post::Post,
     models: models::Models,
+    direct: direct::Direct,
 }
 
 impl HdLook {
@@ -52,6 +57,7 @@ impl HdLook {
             atmosphere: atmosphere::Weather::load(rl, thread),
             post: post::Post::load(rl, thread),
             models: models::Models::load(rl, thread),
+            direct: direct::Direct::load(rl, thread),
         }
     }
 }
@@ -83,6 +89,7 @@ impl RenderExtension for HdLook {
         geometry: &mut ProjectileGeometry,
     ) {
         self.shots.draw(world, shots, geometry);
+        self.direct.shots(shots);
     }
 
     fn atmosphere(
@@ -101,6 +108,8 @@ impl RenderExtension for HdLook {
         image: &mut RenderTexture2D,
         frame: &FrameContext,
     ) {
+        // Direct control first, so the bloom takes in the muzzle flash and the instruments.
+        self.direct.post_process(rl, thread, image, frame);
         self.post.apply(rl, thread, image, frame);
         // The frame is finished: the game's programs draw as the community's until the next
         // planet's world.
@@ -153,6 +162,7 @@ mod tests {
             atmosphere: atmosphere::Weather::default(),
             post: post::Post::default(),
             models: models::Models::default(),
+            direct: direct::Direct::default(),
         }
     }
 

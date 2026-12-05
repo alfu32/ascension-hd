@@ -4,7 +4,9 @@
 //! the public game's, so HD and community players play in one match.
 
 pub mod hd;
+pub mod rules;
 pub mod sound;
+pub mod units;
 
 use std::sync::Arc;
 
