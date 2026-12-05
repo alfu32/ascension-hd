@@ -40,7 +40,7 @@ const MAX_DASHES: usize = 48;
 const SCORCH_TICKS: f64 = 70.0;
 const EMBER_TICKS: f64 = 30.0;
 /// Render ticks the muzzle glows after a shot.
-const MUZZLE_TICKS: f64 = 1.5;
+pub const MUZZLE_TICKS: f64 = 1.5;
 /// Render ticks of the sparks and fireballs, and of the flash, where a shot strikes (the game
 /// keeps a landed flight for 10).
 const SPARK_TICKS: f64 = 8.0;
@@ -126,6 +126,26 @@ impl Style {
     fn scorches(self) -> bool {
         matches!(self, Style::Bolt | Style::Beam)
     }
+}
+
+/// The glow at a muzzle when a kind of projectile is fired: its radius in tiles and its colour;
+/// `None` for one that shows none (arrows, stones, rockets…).
+pub fn muzzle_of(kind: ProjectileKind) -> Option<(f32, [u8; 3])> {
+    Style::of(kind).muzzle()
+}
+
+/// A muzzle's glow at `at` of `radius` and `colour`, `glow` from 1 as it fires to 0
+/// [`MUZZLE_TICKS`] later: a coloured halo and a white core (also the flash at the muzzle of a
+/// weapon held in first person, HD-6).
+pub fn muzzle_glow(mesh: &mut Mesh, at: [f32; 3], radius: f32, colour: [u8; 3], glow: f32) {
+    let glow = glow.clamp(0.0, 1.0);
+    mesh.disc(
+        Layer::Add,
+        at,
+        radius * (0.6 + 0.4 * glow),
+        rgba(colour, 0.8 * glow),
+    );
+    mesh.disc(Layer::Add, at, radius * 0.35, rgba(WHITE, glow));
 }
 
 /// The height of a kind's arc at mid-flight as a share of the distance, as the game draws it;
@@ -296,14 +316,7 @@ impl Tracers {
             && let Some((radius, colour)) = style.muzzle()
         {
             let glow = 1.0 - (f.age / MUZZLE_TICKS) as f32;
-            self.mesh.disc(
-                Layer::Add,
-                f.from,
-                radius * s * (0.6 + 0.4 * glow),
-                rgba(colour, 0.8 * glow),
-            );
-            self.mesh
-                .disc(Layer::Add, f.from, radius * s * 0.35, rgba(WHITE, glow));
+            muzzle_glow(&mut self.mesh, f.from, radius * s, colour, glow);
         }
         let seed = seed_of(f);
         match style {

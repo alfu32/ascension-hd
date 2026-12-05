@@ -3,10 +3,9 @@
 //! at their edges, built on the CPU each frame into reused vertex lists and drawn in raylib's
 //! immediate mode, additive (glows) or blended (scorches), without writing depth.
 
-use rom_app::rom_render::WorldPass;
 use rom_app::rom_render::raylib::consts::BlendMode;
 use rom_app::rom_render::raylib::ffi;
-use rom_app::rom_render::raylib::prelude::{Color, RaylibBlendModeExt};
+use rom_app::rom_render::raylib::prelude::{Color, RaylibBlendModeExt, RaylibDraw};
 use rom_app::rom_render::raylib::rlgl::{DrawMode, RaylibRlgl};
 
 /// One vertex: a position in the world (tiles, the planet's centre at the origin) and a colour.
@@ -165,10 +164,11 @@ fn push_tri(out: &mut Vec<Vtx>, p: [[f32; 3]; 3], c: [[u8; 4]; 3]) {
     }
 }
 
-/// Draws `mesh` into the world pass: the scorches blended, then the glows added, both tested
-/// against the world's depth but not writing it, so the game's projectiles and smoke drawn after
-/// them are not hidden behind a glow. Leaves raylib's state as it found it.
-pub fn draw(world: &mut WorldPass<'_, '_, '_>, mesh: &Mesh) {
+/// Draws `mesh` into a 3D pass (the world's, or the view model's of direct control): the
+/// scorches blended, then the glows added, both tested against the depth but not writing it, so
+/// the game's projectiles and smoke drawn after them are not hidden behind a glow. Leaves
+/// raylib's state as it found it.
+pub fn draw<D: RaylibDraw>(world: &mut D, mesh: &Mesh) {
     if mesh.is_empty() {
         return;
     }

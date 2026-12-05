@@ -7,10 +7,12 @@
 //! | [`recordings`] | `EditionSound::overrides` | CC0 recordings by sound name (`assets/sound/`) |
 //! | [`stage`] | `EditionSound::stage` | reverb by surroundings and a distance low-pass |
 //! | [`rooms`] | — | which reverb each terrain of the rules gets |
+//! | [`engine`] | `EditionSound::stage` | the engine of the unit under direct control, up close (HD-6) |
 //!
 //! The environment variable `ASCENSION_HD_SOUND` chooses: `off` keeps the community's sound,
 //! `dry` plays the recordings without the mixer stage, anything else (the default) both.
 
+pub mod engine;
 pub mod recordings;
 pub mod rooms;
 pub mod stage;
@@ -69,7 +71,7 @@ pub fn sound_for(setting: SoundSetting) -> EditionSound {
             overrides: recordings::overrides(),
             stage: Some(Arc::new(|rate| {
                 // The device is open, so the game has started: learn the terrains now.
-                rooms::learn_terrains();
+                crate::rules::learn();
                 Box::new(stage::HdMix::new(rate, rooms::Rooms::default())) as Box<dyn MixStage>
             })),
         },

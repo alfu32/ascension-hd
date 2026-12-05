@@ -1,0 +1,19 @@
+# HD-6: a rifleman under direct control in first person, firing. Public task 200's soldier
+# scene: seed 1, player one in the Industrial age, a rifleman south of the city and two of
+# player two farther east. H takes control, W walks it east, a left click on the reticle fires,
+# and the match is paused three ticks later. The muzzle flash lasts 1.5 ticks, so a pause rarely
+# holds it: ASCENSION_HD_DIRECT_SHOW=fire holds the flash and the recoil at their peak.
+#   ROM_STILL_CLOCK=100 ASCENSION_HD_DIRECT_SHOW=fire ascension-hd --universe --seed 1 --players 2 --ai none --sun fixed \
+#     --size 1600x900 --mute --script docs/tasks/HD-6-rifleman-script.txt --after 9 \
+#     --screenshot docs/img/HD-6-rifleman-hd-firing.png
+0 grant-age age.industrial
+0 place 1 unit.rifleman @0,8
+0 place 2 unit.rifleman @10,8
+0 place 2 unit.rifleman @11,9
+5 click army1
+8 key h
+10 cam point 800,380
+20 cam key w down
+70 cam key w up
+80 cam click 800,380
+83 hud top 3

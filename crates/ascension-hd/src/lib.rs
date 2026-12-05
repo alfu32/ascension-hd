@@ -4,19 +4,27 @@
 //! the public game's, so HD and community players play in one match.
 
 pub mod hd;
+pub mod rules;
 pub mod sound;
+pub mod units;
 
 use std::sync::Arc;
 
 use rom_app::Edition;
 
-/// The edition's name: the window titles, the in-match menu and the launcher's version line.
+/// The edition's name: the window titles, the in-match menu, the launcher's version line, and
+/// the name `--version`, the usage and the error messages begin with.
 pub const NAME: &str = "Ascension HD";
+
+/// The application id: the X11 window class of the game's window (`ascension-hd`), and of the
+/// launcher, lobby and server windows with `-launcher`, `-lobby` and `-server`.
+pub const APP_ID: &str = "ascension-hd";
 
 /// The HD edition: its name, the HD render extension and the HD sounds.
 pub fn edition() -> Edition {
     Edition {
         name: NAME.to_owned(),
+        app_id: APP_ID.to_owned(),
         render: Arc::new(|rl, thread| Box::new(hd::HdLook::load(rl, thread))),
         sound: sound::edition_sound(),
     }
@@ -33,6 +41,9 @@ mod tests {
         assert!(!edition.is_community());
         assert!(edition.version_line().starts_with("Ascension HD "));
         assert_ne!(edition.version_line(), Edition::community().version_line());
+        assert_eq!(edition.program(), "Ascension HD");
+        assert_eq!(edition.app_id, "ascension-hd");
+        assert_eq!(edition.window_id("launcher"), "ascension-hd-launcher");
     }
 
     #[test]

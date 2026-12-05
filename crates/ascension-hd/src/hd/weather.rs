@@ -7,9 +7,10 @@
 //! is no clock and no random source of its own. Weather is presentation only and never reaches
 //! the simulation.
 //!
-//! - **Climate** from the latitude, the height of the ground and whether it is land: wet tropics,
-//!   a dry belt either side of them (sandstorms over land), temperate middle latitudes, cold
-//!   high latitudes and high ground (snow).
+//! - **Climate** from the latitude, the height of the ground, whether it is land and the season:
+//!   wet tropics, a dry belt either side of them (sandstorms over land), temperate middle
+//!   latitudes, cold high latitudes and high ground (snow), the cold reaching farther toward the
+//!   equator in winter and drawing back in summer (the game's season, [`winter`]).
 //! - **Weather fronts** are a smooth noise over the planet's surface and time, drifting with a
 //!   wind; where a front passes over a place, clouds gather, then rain or snow falls, and the
 //!   strongest fronts are storms with lightning. A separate gust field raises sandstorms.
@@ -142,6 +143,15 @@ pub struct Place {
     pub land: bool,
     /// Height of the ground above sea level, tiles (0 at sea).
     pub height: f32,
+    /// How deep in winter the place is: 0 midsummer, ½ spring and autumn, 1 midwinter
+    /// ([`winter`]).
+    pub winter: f32,
+}
+
+/// How deep in winter a place is, from the game's season there (`Season::local`: the share of
+/// its year gone, 0 spring, 0.25 summer, 0.5 autumn, 0.75 winter): 0 midsummer, 1 midwinter.
+pub fn winter(local_year: f32) -> f32 {
+    0.5 + 0.5 * (std::f32::consts::TAU * (local_year - 0.75)).cos()
 }
 
 /// The climate of a place: what kind of weather it gets.
@@ -255,7 +265,9 @@ pub fn climate(place: &Place) -> Climate {
     let belt = smoothstep(13.0, 19.0, lat) * (1.0 - smoothstep(31.0, 37.0, lat));
     let tropics = 1.0 - smoothstep(8.0, 16.0, lat);
     let polar = smoothstep(55.0, 75.0, lat);
-    let cold = smoothstep(50.0, 64.0, lat).max(smoothstep(3.0, 4.5, place.height));
+    // The snow line: 50° in spring and autumn, 38° in midwinter, 62° in midsummer.
+    let snow_lat = 50.0 - 24.0 * (place.winter.clamp(0.0, 1.0) - 0.5);
+    let cold = smoothstep(snow_lat, snow_lat + 14.0, lat).max(smoothstep(3.0, 4.5, place.height));
     Climate {
         humidity: (0.55 + 0.35 * tropics - belt * (0.25 + 0.3 * land) - 0.12 * polar)
             .clamp(0.0, 1.0),
@@ -536,6 +548,7 @@ mod tests {
             dir: at(lat, lon),
             land: true,
             height: 1.0,
+            winter: 0.5,
         }
     }
 
@@ -646,6 +659,33 @@ mod tests {
     }
 
     #[test]
+    fn winter_brings_the_snow_line_toward_the_equator() {
+        assert!((winter(0.75) - 1.0).abs() < 1e-6, "midwinter");
+        assert!(winter(0.25).abs() < 1e-6, "midsummer");
+        assert!((winter(0.0) - 0.5).abs() < 1e-6 && (winter(0.5) - 0.5).abs() < 1e-6);
+        let at_winter = |w: f32| Place {
+            winter: w,
+            ..land(52.0, 10.0)
+        };
+        let summer = climate(&at_winter(0.0)).cold;
+        let spring = climate(&at_winter(0.5)).cold;
+        let deep = climate(&at_winter(1.0)).cold;
+        assert!(summer < spring && spring < deep, "{summer} {spring} {deep}");
+        assert_eq!(summer, 0.0, "no snow at 52° in summer");
+        let (_, _, winter_snow, _, _) = shares(&at_winter(1.0));
+        let (_, _, summer_snow, _, _) = shares(&at_winter(0.0));
+        assert!(winter_snow > 0.05 && summer_snow == 0.0);
+        // The tropics hardly notice.
+        let tropic = |w: f32| {
+            climate(&Place {
+                winter: w,
+                ..land(5.0, 0.0)
+            })
+        };
+        assert_eq!(tropic(0.0), tropic(1.0));
+    }
+
+    #[test]
     fn mist_is_thick_at_dawn_and_thin_at_noon() {
         assert!(mist_time(0.03) > 0.95);
         assert!(mist_time(-0.4) > 0.4);
@@ -654,6 +694,7 @@ mod tests {
             dir: at(40.0, 0.0),
             land: true,
             height: 0.1,
+            winter: 0.5,
         };
         let dawn = (0..50)
             .map(|k| conditions(3, f64::from(k) * 1000.0, &low, 0.03).mist)

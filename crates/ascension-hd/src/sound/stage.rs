@@ -5,15 +5,20 @@
 //! - **What it changes:** the background part of the Units and Buildings categories: shots,
 //!   blows, engines, footsteps, hammering. Voices, alerts and the person's own cues (the
 //!   foreground), the ambience beds and the announcements stay dry.
+//! - **City:** among buildings the room's acoustics blend toward a city's ([`Room::City`]) as
+//!   the place looked at is built up ([`city_share`]).
 //! - **Reverb:** four damped combs and two all-passes a channel (a small Schroeder reverb), with
 //!   the room's length, darkness and level ([`Acoustics::of`]); off rock, also an echo.
 //! - **Distance:** a one-pole low-pass whose corner falls from open (near the ground) to 3 kHz
 //!   (far above it); the reverb grows a little with the distance.
+//! - **Engine:** the unit under direct control's engine up close joins the units' sound, dry
+//!   ([`super::engine`], HD-6).
 //! - Changes of surroundings glide over about a third of a second. The callback never
 //!   allocates, locks or blocks: every buffer is made in [`HdMix::new`].
 
 use rom_app::rom_audio::{Category, MixStage, Surroundings};
 
+use super::engine::Engine;
 use super::rooms::{Room, Rooms};
 
 /// The low-pass corner near the ground, Hz: at or above it the low-pass is off.
@@ -61,6 +66,7 @@ impl Acoustics {
             Room::Open => (0.07, 0.70, 0.45, 0.0),
             Room::Forest => (0.16, 0.80, 0.70, 0.0),
             Room::Rock => (0.12, 0.78, 0.30, 0.20),
+            Room::City => (0.15, 0.74, 0.22, 0.10),
             Room::Space => {
                 return Acoustics {
                     wet: 0.0,
@@ -78,6 +84,13 @@ impl Acoustics {
             echo,
             cutoff: OPEN_HZ * (FAR_HZ / OPEN_HZ).powf(far),
         }
+    }
+
+    /// `self` blended `t` (0…1) of the way toward `to`.
+    pub fn blend(&self, to: &Acoustics, t: f32) -> Acoustics {
+        let mut out = *self;
+        out.glide(to, t.clamp(0.0, 1.0));
+        out
     }
 
     /// Moves `self` by `t` (0…1) toward `to`.
@@ -104,6 +117,8 @@ pub struct HdMix {
     rooms: Rooms,
     target: Acoustics,
     lanes: [Lane; 2],
+    /// The engine of the unit under direct control, up close (HD-6).
+    engine: Engine,
 }
 
 impl HdMix {
@@ -114,6 +129,7 @@ impl HdMix {
             rooms,
             target: open,
             lanes: [Lane::new(rate, open), Lane::new(rate, open)],
+            engine: Engine::new(),
         }
     }
 
@@ -134,16 +150,29 @@ impl MixStage for HdMix {
             Category::Environment | Category::Announcements => return,
         };
         lane.process(block, &self.target, rate);
+        if category == Category::Units {
+            // Close and dry, after the reverb; the units' volume and ducking still apply.
+            self.engine.mix(block, rate);
+        }
     }
 
     fn surroundings(&mut self, surroundings: &Surroundings) {
-        let room = if surroundings.in_space {
-            Room::Space
-        } else {
-            self.rooms.room(surroundings.terrain)
-        };
-        self.target = Acoustics::of(room, surroundings.surface);
+        if surroundings.in_space {
+            self.target = Acoustics::of(Room::Space, surroundings.surface);
+            return;
+        }
+        let room = self.rooms.room(surroundings.terrain);
+        let ground = Acoustics::of(room, surroundings.surface);
+        let city = Acoustics::of(Room::City, surroundings.surface);
+        self.target = ground.blend(&city, city_share(surroundings.built_up));
     }
+}
+
+/// How much of a city's acoustics a place has when `built_up` of the ground about it is
+/// covered by buildings: none in open land or by a lone house, all of it in a town's streets.
+pub fn city_share(built_up: f32) -> f32 {
+    let t = ((built_up - 0.06) / (0.35 - 0.06)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// One stream's low-pass, reverb and echo, with their state from block to block.
@@ -296,6 +325,8 @@ mod tests {
             surface,
             in_space: room == Room::Space,
             daylight: 1.0,
+            buildings: 0,
+            built_up: 0.0,
         }
     }
 
@@ -379,6 +410,46 @@ mod tests {
             forest_tail > open_tail,
             "a forest rings longer: {forest_tail} > {open_tail}"
         );
+    }
+
+    #[test]
+    fn a_built_up_place_sounds_like_a_city() {
+        assert_eq!(city_share(0.0), 0.0);
+        assert_eq!(city_share(0.05), 0.0, "a lone house is still open land");
+        assert_eq!(city_share(0.5), 1.0);
+        let city = Acoustics::of(Room::City, 1.0);
+        let open = Acoustics::of(Room::Open, 1.0);
+        assert!(city.wet > open.wet && city.damp < open.damp && city.echo > 0.0);
+
+        let mut town = stage();
+        town.surroundings(&Surroundings {
+            buildings: 12,
+            built_up: 0.6,
+            ..on(Room::Forest, 1.0)
+        });
+        let t = town.target();
+        for (a, b) in [
+            (t.wet, city.wet),
+            (t.decay, city.decay),
+            (t.damp, city.damp),
+        ] {
+            assert!((a - b).abs() < 1e-5, "the streets, whatever the terrain");
+        }
+        assert!((t.echo - city.echo).abs() < 1e-5 && (t.cutoff - city.cutoff).abs() < 1.0);
+        let mut edge = stage();
+        edge.surroundings(&Surroundings {
+            buildings: 3,
+            built_up: 0.2,
+            ..on(Room::Open, 1.0)
+        });
+        let between = edge.target();
+        assert!(between.wet > open.wet && between.wet < city.wet);
+        let mut space = stage();
+        space.surroundings(&Surroundings {
+            built_up: 1.0,
+            ..on(Room::Space, 1.0)
+        });
+        assert_eq!(space.target().wet, 0.0, "no city in space");
     }
 
     #[test]
