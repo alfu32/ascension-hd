@@ -44,3 +44,29 @@ hooks of 0.181.0 (public task 207). Pin stays at public 0.181.0; do not move it.
   desyncs, and two HD clients of one match show the same clouds.
 - **Bench:** frame time with and without the layer, from orbit and on the ground.
 - **Ledger:** HD-3b row in `docs/tasks/STATUS.md`.
+
+## Owner feedback 2026-12-06
+
+After playing the HD build (relayed by the orchestrator), the scope grows:
+
+1. **One weather map, the same at every zoom.** "The cloud cover is too big and it doesn't show up
+   at all zoom levels. Either something coherent that shows at all zoom levels, or we are better
+   off without it." The cloud texture above becomes the planet's **weather map**: it turns over
+   the planet, and HD-3's rain, snow, mist and fog follow where the camera is under it, so the
+   ground, mid zoom, orbit and the star-system view show one picture. Less cloud in all than now.
+2. **Weather now and then.** Mist, wind and rain happen too often; they should come now and then.
+   Lightning in storms is far too frequent: keep it, sparingly.
+3. **Snow that stays put.** "At mid-level zoom it looks like snow, close up it becomes grass, and
+   at high zoom grass again." One snow cover drawn the same on near terrain, mid zoom and the far
+   globe: seasonal snow at high latitudes coming and going smoothly with the public `Season`
+   (12-day year), its edge with grass broken up by noise, four seasons at high latitudes, grass
+   only near the equator. Find where HD's snow differs between zoom levels and fix it there.
+   Check whether the community build (public 0.181.0) shows the same inconsistency; report it,
+   do not change public code.
+
+Added to Done when:
+
+- Screenshots of one place at three zoom levels (close, mid, orbit), in winter and in summer,
+  showing the same snow.
+- Lightning strikes per minute in a storm, before and after.
+- Weather frequency before and after: the share of game time with rain and with mist.
