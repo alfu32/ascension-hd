@@ -9,7 +9,7 @@ Models, textures, shaders and sounds of the HD edition.
 | `shaders/` | GLSL 330 programs and pieces: bolts, bloom, fog, weather, HD materials | HD-2, HD-3, HD-4 |
 | `textures/` | albedo, normal and roughness maps, decals, particles | HD-3, HD-4 |
 | `models/` | HD meshes, named by the game's model id (`unit.citizen@ancient`) or id prefix | HD-4 |
-| `sounds/` | Ogg Vorbis recordings, named by the game's sound name (`unit.knight.fight.1.ogg`) | HD-5 |
+| `sound/` | Ogg Vorbis recordings by family (`rifle.1.ogg`), `map.txt` (which game sounds each replaces), `SOURCES.md` | HD-5 |
 
 Create a folder when its first file arrives. Small files are embedded in the binary
 (`include_bytes!` / `include_str!`); large ones ship beside it (`docs/packaging.md`).
