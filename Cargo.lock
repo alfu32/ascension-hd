@@ -167,7 +167,7 @@ dependencies = [
 
 [[package]]
 name = "ascension-hd"
-version = "0.177.0-hd.4"
+version = "0.177.0-hd.5"
 dependencies = [
  "rom-app",
  "rom-match",
