@@ -220,6 +220,7 @@ fn the_terrain_program_takes_the_hd_ground_once() {
             "uniform vec3 toSun;\nuniform int planet;\nfloat daylight(vec3 w) {{ return 1.0; }}\n\
              vec3 terrainLight(vec3 w, vec3 n) {{ return vec3(1.0); }}\nin vec3 fragWorld;\n{edited}"
         ),
+        false,
     )
     .expect("the weather after the ground");
     assert!(both.contains("hdTerrain(") && both.contains("hdWeather("));

@@ -1,0 +1,6 @@
+# HD-3b: hold the match still once the view is up, for the cloud and snow pictures. The camera
+# comes from the command line (--view globe,home / system,home, or --sphere with --orbit).
+#   ROM_STILL_CLOCK=100 ascension-hd --universe --seed 1 --players 2 --ai none --sun low \
+#     --zoom-all --view globe,home --size 1280x800 --mute \
+#     --script docs/tasks/HD-3b-pause-script.txt --after 8 --screenshot <file>.png
+30 hud top 3

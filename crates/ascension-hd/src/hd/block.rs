@@ -22,7 +22,7 @@ pub struct Block {
     pub caps: [f32; 4],
     /// Colour of the haze toward the sun.
     pub sun_glow: [f32; 4],
-    /// Wet ground, snow lying, rain falling, seconds.
+    /// Wet ground, 0 (snow lying is [`Block::season`]'s), rain falling, seconds.
     pub ground: [f32; 4],
     /// Cloud cover, shadow strength, noise scale per tile, cloud height.
     pub cloud: [f32; 4],
@@ -32,6 +32,14 @@ pub struct Block {
     pub flash: [f32; 4],
     /// Saturation, brightness, warmth, top of the lowland where mist lies.
     pub grade: [f32; 4],
+    /// How deep in winter the north (+y) and the south are, 1 to lay snow by the season, 0
+    /// (HD-3b).
+    pub season: [f32; 4],
+    /// The cloud layer's turn (cosine, sine), how far its map has faded in, 1 to read the map
+    /// (HD-3b).
+    pub layer: [f32; 4],
+    /// Up at the point looked at, and the map's threshold moved there for shown weather (HD-3b).
+    pub layer_at: [f32; 4],
     /// Seed of the cloud noise, octaves of the clouds, 1 to apply the weather (0 to draw as the
     /// community does), and 0: the base of the programs' index into the values.
     pub seed: [u32; 4],
@@ -170,12 +178,13 @@ mod tests {
 
     #[test]
     fn the_block_is_laid_out_as_std140() {
-        // Ten vec4, then one uvec4, each 16 bytes, in the order of weather.glsl.
-        assert_eq!(std::mem::size_of::<Block>(), 11 * 16);
+        // Thirteen vec4, then one uvec4, each 16 bytes, in the order of weather.glsl.
+        assert_eq!(std::mem::size_of::<Block>(), 14 * 16);
         assert_eq!(std::mem::offset_of!(Block, grade), 9 * 16);
-        assert_eq!(std::mem::offset_of!(Block, seed), 10 * 16);
+        assert_eq!(std::mem::offset_of!(Block, layer_at), 12 * 16);
+        assert_eq!(std::mem::offset_of!(Block, seed), 13 * 16);
         let glsl = include_str!("../../../../assets/shaders/weather.glsl");
-        assert!(glsl.contains("vec4 hdData[10];"));
+        assert!(glsl.contains("vec4 hdData[13];"));
         let names: Vec<&str> = glsl
             .lines()
             .filter_map(|l| l.strip_prefix("#define "))
@@ -193,6 +202,9 @@ mod tests {
                 "hdDrift hdValue(7u)",
                 "hdFlash hdValue(8u)",
                 "hdGrade hdValue(9u)",
+                "hdSeason hdValue(10u)",
+                "hdLayer hdValue(11u)",
+                "hdLayerAt hdValue(12u)",
             ]
         );
     }

@@ -2,21 +2,26 @@
 //! The weather schedule (HD-3): what the weather is at a place of a planet at a moment of the
 //! match. Pure maths, no GPU.
 //!
-//! Everything comes from a seed, the match time in ticks and the place: the same arguments give
-//! the same weather on every machine, so every HD player in a match sees the same skies. There
-//! is no clock and no random source of its own. Weather is presentation only and never reaches
-//! the simulation.
+//! Everything comes from a seed, the match time in ticks, the place and the planet's weather map
+//! over it: the same arguments give the same weather on every machine, so every HD player in a
+//! match sees the same skies. There is no clock and no random source of its own. Weather is
+//! presentation only and never reaches the simulation.
 //!
 //! - **Climate** from the latitude, the height of the ground, whether it is land and the season:
 //!   wet tropics, a dry belt either side of them (sandstorms over land), temperate middle
 //!   latitudes, cold high latitudes and high ground (snow), the cold reaching farther toward the
 //!   equator in winter and drawing back in summer (the game's season, [`winter`]).
-//! - **Weather fronts** are a smooth noise over the planet's surface and time, drifting with a
-//!   wind; where a front passes over a place, clouds gather, then rain or snow falls, and the
-//!   strongest fronts are storms with lightning. A separate gust field raises sandstorms.
-//! - **Ground**: wetness dries a while after the rain; snow cover builds over a minute or two of
-//!   snowfall and melts slowly.
-//! - **Mist** gathers at dawn and dusk and over water and low ground, and burns off by noon.
+//! - **The weather map** (HD-3b, [`super::cloudmap`]) turns over the planet; where its clouds
+//!   pass over a place the sky clouds over, deep inside them rain or snow falls, and in the
+//!   deepest, in wet climates, storms bring lightning now and then. The map is drawn as the cloud
+//!   layer, so the weather on the ground is the one seen from above at every zoom. A separate
+//!   gust field raises sandstorms now and then; the map's coverage comes from the fronts of the
+//!   schedule ([`cloud_cover`]).
+//! - **Ground**: wetness dries a while after the rain. Snow lies by the season: the snow line
+//!   comes down toward the equator in winter and goes back in summer ([`snow_line`]); the
+//!   programs draw it per pixel, the same at every zoom.
+//! - **Mist** gathers on some mornings and evenings over water and low ground, and burns off by
+//!   noon.
 
 /// Ticks in a game second (the simulation's fixed rate).
 pub const TICKS_PER_SECOND: f64 = 20.0;
@@ -30,6 +35,28 @@ pub const WEATHER_SETTING: &str = "ASCENSION_HD_WEATHER";
 /// benches: `clear`, `clouds`, `mist`, `rain`, `snow`, `sand` or `storm`. It changes only what
 /// this player sees; unset, the schedule decides.
 pub const SHOW_SETTING: &str = "ASCENSION_HD_WEATHER_SHOW";
+
+/// The environment variable that shows one season everywhere, for screenshots: `spring`,
+/// `summer`, `autumn` or `winter` (in the north; the south has the opposite), or the share of
+/// the year gone, 0 to 1. It changes only what this player sees; unset, the game's season.
+pub const SEASON_SETTING: &str = "ASCENSION_HD_SEASON";
+
+/// The northern share of the year the season setting's value asks for, or `None` to follow the
+/// game's season.
+pub fn season_from_setting(value: Option<&str>) -> Option<f32> {
+    let value = value?.trim().to_ascii_lowercase();
+    match value.as_str() {
+        "spring" => Some(0.0),
+        "summer" => Some(0.25),
+        "autumn" | "fall" => Some(0.5),
+        "winter" => Some(0.75),
+        other => other
+            .parse::<f32>()
+            .ok()
+            .filter(|y| y.is_finite())
+            .map(|y| y.rem_euclid(1.0)),
+    }
+}
 
 /// How much weather is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -209,39 +236,109 @@ const FRONT_DRIFT: f32 = 0.0035;
 /// Slots in which a strike may fall, ticks, and lattice cells of strike places, in units of the
 /// direction (about 12 tiles on a planet of radius 100).
 const STRIKE_SLOT: u64 = 60;
+/// The chance a cell under a full storm has a strike in a slot: about three strikes a minute
+/// round the place looked at (HD-3 had 0.22, some forty a minute).
+const STRIKE_CHANCE: f32 = 0.016;
 const STRIKE_CELL: f32 = 0.12;
 
+/// Where the weather map stands over a place: its value ([`super::cloudmap`]) now, and 30, 60
+/// and 90 game seconds ago as the map has turned since ([`SKY_PAST_TICKS`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Sky {
+    /// The map's value over the place now: cloud from ½ up, rain and snow deeper.
+    pub now: f32,
+    /// The map's value over the place [`SKY_PAST_TICKS`] ago, for the ground's memory of rain.
+    pub past: [f32; 3],
+}
+
+/// How long ago the ground's memory of rain looks, ticks.
+pub const SKY_PAST_TICKS: [f64; 3] = [600.0, 1200.0, 1800.0];
+/// How deep inside the map's clouds rain or snow begins (in the map's units past its threshold:
+/// the share of the time with rain is the cover less this).
+pub const RAIN_DEPTH: f32 = 0.2;
+/// How deep inside the clouds storms begin, in wet climates only.
+pub const STORM_DEPTH: f32 = 0.31;
+
 /// The weather at `place` at `tick` (match ticks, fractional between two) for the match `seed`,
-/// with the sun `sun_height` above the horizon there (the sine of its elevation).
-pub fn conditions(seed: u32, tick: f64, place: &Place, sun_height: f32) -> Conditions {
+/// with the sun `sun_height` above the horizon there (the sine of its elevation) and the weather
+/// map `sky` over it (`None` while the map is being made: a clear sky).
+pub fn conditions(
+    seed: u32,
+    tick: f64,
+    place: &Place,
+    sun_height: f32,
+    sky: Option<&Sky>,
+) -> Conditions {
     let climate = climate(place);
     let seconds = tick / TICKS_PER_SECOND;
-    let mist_time = mist_time(sun_height);
-    let now = sky(seed, seconds, place, &climate);
+    let sky = sky.copied().unwrap_or_default();
+    let now = under(sky.now, seed, seconds, place, &climate);
     // The ground keeps the rain of the last minute and a half, drying as it goes.
     let mut wet = now.rain;
-    for (k, keep) in [(1.0, 0.85), (2.0, 0.65), (3.0, 0.45)] {
-        wet = wet.max(keep * sky(seed, seconds - 30.0 * k, place, &climate).rain);
+    for (v, keep) in sky.past.iter().zip([0.85, 0.65, 0.45]) {
+        wet = wet.max(keep * under(*v, seed, seconds, place, &climate).rain);
     }
-    // Snow lies once a minute or more of it has fallen, and melts slowly once it stops.
-    let mut fallen = 0.0;
-    for k in 0..8 {
-        fallen += sky(seed, seconds - 20.0 * f64::from(k), place, &climate).snow;
-    }
-    let snow_cover = (fallen / 3.0).clamp(0.0, 1.0) * climate.cold.max(now.snow);
     let water = if place.land {
         1.0 - smoothstep(0.2, 1.2, place.height)
     } else {
         1.0
     };
     let mist_place = 0.35 + 0.4 * climate.humidity + 0.25 * water;
-    let mist_noise = 0.45 + 0.55 * field(seed, 3, place.dir, seconds, 1.2);
+    // Mist on some days only: a slow field over the planet decides which.
+    let mist_days = smoothstep(0.58, 0.78, field(seed, 3, place.dir, seconds, 1.2));
     Conditions {
-        mist: (mist_time * mist_place * mist_noise + 0.25 * now.rain).clamp(0.0, 1.0),
+        mist: (mist_time(sun_height) * mist_place * mist_days + 0.3 * now.rain).clamp(0.0, 1.0),
         wet,
-        snow_cover,
+        snow_cover: snow_lying(place),
         ..now
     }
+}
+
+/// The sky part of the weather under the map's value `v`, without the ground's memory.
+fn under(v: f32, seed: u32, seconds: f64, place: &Place, climate: &Climate) -> Conditions {
+    let depth = v - 0.5;
+    let cloud = super::cloudmap::density(v, 0.0);
+    let precip = smoothstep(RAIN_DEPTH, RAIN_DEPTH + 0.12, depth) * (1.0 - climate.arid * 0.85);
+    let storm = smoothstep(STORM_DEPTH, STORM_DEPTH + 0.1, depth)
+        * (1.0 - climate.cold)
+        * smoothstep(0.4, 0.7, climate.humidity);
+    let gust = field(seed, 2, place.dir, seconds, 1.6);
+    let sand = climate.arid * smoothstep(0.76, 0.86, gust) * (1.0 - precip) * (1.0 - cloud);
+    Conditions {
+        cloud,
+        rain: precip * (1.0 - climate.cold),
+        snow: precip * climate.cold,
+        sand,
+        storm,
+        ..Conditions::default()
+    }
+}
+
+/// The latitude of the snow line (degrees north or south) at a place `winter` deep in winter
+/// ([`winter`]): 70° in midsummer, 48° in spring and autumn, 26° in midwinter. The GLSL
+/// `hdSnowLying` draws the same line.
+pub fn snow_line(winter: f32) -> f32 {
+    SNOW_LINE_SUMMER - SNOW_LINE_SWING * winter.clamp(0.0, 1.0)
+}
+
+/// The snow line in midsummer, degrees.
+pub const SNOW_LINE_SUMMER: f32 = 70.0;
+/// How far the snow line comes toward the equator by midwinter, degrees.
+pub const SNOW_LINE_SWING: f32 = 44.0;
+
+/// How much snow lies at `place` by the season (0 to 1), without the noise that breaks its edge
+/// on the ground: past the snow line, or on high ground.
+pub fn snow_lying(place: &Place) -> f32 {
+    let lat = latitude_deg(place.dir).abs();
+    smoothstep(-3.0, 3.0, lat - snow_line(place.winter)).max(smoothstep(3.0, 4.5, place.height))
+}
+
+/// The cloud cover the schedule gives `place` at `tick`, as the ground sees it (cloud or storm,
+/// whichever is more): the sky part of [`conditions`] alone, which the cloud layer's map
+/// averages over the year (HD-3b).
+pub fn cloud_cover(seed: u32, tick: f64, place: &Place) -> f32 {
+    let c = sky(seed, tick / TICKS_PER_SECOND, place, &climate(place));
+    c.cloud.max(c.storm)
 }
 
 /// [`conditions`], or what `show` shows when it is set.
@@ -251,10 +348,11 @@ pub fn conditions_or(
     tick: f64,
     place: &Place,
     sun_height: f32,
+    sky: Option<&Sky>,
 ) -> Conditions {
     match show {
         Some(show) => show.conditions(mist_time(sun_height)),
-        None => conditions(seed, tick, place, sun_height),
+        None => conditions(seed, tick, place, sun_height, sky),
     }
 }
 
@@ -265,9 +363,10 @@ pub fn climate(place: &Place) -> Climate {
     let belt = smoothstep(13.0, 19.0, lat) * (1.0 - smoothstep(31.0, 37.0, lat));
     let tropics = 1.0 - smoothstep(8.0, 16.0, lat);
     let polar = smoothstep(55.0, 75.0, lat);
-    // The snow line: 50° in spring and autumn, 38° in midwinter, 62° in midsummer.
-    let snow_lat = 50.0 - 24.0 * (place.winter.clamp(0.0, 1.0) - 0.5);
-    let cold = smoothstep(snow_lat, snow_lat + 14.0, lat).max(smoothstep(3.0, 4.5, place.height));
+    // Rain turns to snow a little before the snow line, where the snow lies ([`snow_line`]).
+    let snow_lat = snow_line(place.winter);
+    let cold =
+        smoothstep(snow_lat - 4.0, snow_lat + 6.0, lat).max(smoothstep(3.0, 4.5, place.height));
     Climate {
         humidity: (0.55 + 0.35 * tropics - belt * (0.25 + 0.3 * land) - 0.12 * polar)
             .clamp(0.0, 1.0),
@@ -292,7 +391,8 @@ pub fn mist_time(sun_height: f32) -> f32 {
     twilight.max(night).max(day)
 }
 
-/// The sky part of the weather: clouds, precipitation and storms, without the ground's memory.
+/// The fronts of the schedule (HD-3) at a place: how cloudy the climate makes its sky over
+/// time. Only [`cloud_cover`] reads it now, for the weather map's coverage.
 fn sky(seed: u32, seconds: f64, place: &Place, climate: &Climate) -> Conditions {
     let front = field(seed, 1, place.dir, seconds, 1.0);
     // The wetter the climate, the lower the front must rise for clouds and rain.
@@ -362,7 +462,7 @@ pub fn strikes(seed: u32, tick: f64, centre: [f32; 3], storm: f32, out: &mut Vec
                 for dz in -1..=1 {
                     let cell = [base[0] + dx, base[1] + dy, base[2] + dz];
                     let s = seed ^ (slot as u32).wrapping_mul(0x85EB_CA77);
-                    if hash(s, cell) >= 0.22 * storm {
+                    if hash(s, cell) >= STRIKE_CHANCE * storm {
                         continue;
                     }
                     let offset = hash(s ^ 0x1111, cell) * (STRIKE_SLOT as f32 - STRIKE_TICKS);
@@ -535,6 +635,7 @@ fn normalize(v: [f32; 3]) -> [f32; 3] {
 
 #[cfg(test)]
 mod tests {
+    use super::super::cloudmap::{CloudMap, TurnClock, sky_over};
     use super::*;
 
     /// A direction at `lat` degrees (geographic) and `lon` degrees.
@@ -552,15 +653,45 @@ mod tests {
         }
     }
 
+    /// A planet of the match `seed` with a small weather map, asked for its weather as the HD
+    /// look asks (the map turned by the layer's turn at each tick).
+    struct Planet {
+        seed: u32,
+        map: CloudMap,
+        clock: TurnClock,
+    }
+
+    impl Planet {
+        fn new(seed: u32) -> Planet {
+            Planet {
+                seed,
+                map: CloudMap::generate(seed, 0, 256, 128),
+                clock: TurnClock::default(),
+            }
+        }
+
+        fn at(&mut self, tick: f64, place: &Place, sun: f32) -> Conditions {
+            let sky = sky_over(
+                &self.map,
+                &mut self.clock,
+                u64::from(self.seed),
+                0,
+                place.dir,
+                tick,
+            );
+            conditions(self.seed, tick, place, sun, Some(&sky))
+        }
+    }
+
     #[test]
     fn the_same_seed_and_tick_give_the_same_weather() {
         for seed in [0, 1, 0xDEAD_BEEF] {
+            let mut a = Planet::new(seed);
+            let mut b = Planet::new(seed);
             for tick in [0.0, 1234.5, 98_765.0, 3.0e6] {
                 for (lat, lon) in [(0.0, 0.0), (25.0, 40.0), (-61.0, 170.0), (45.0, -80.0)] {
                     let p = land(lat, lon);
-                    let a = conditions(seed, tick, &p, 0.3);
-                    let b = conditions(seed, tick, &p, 0.3);
-                    assert_eq!(a, b);
+                    assert_eq!(a.at(tick, &p, 0.3), b.at(tick, &p, 0.3));
                     let (mut sa, mut sb) = (Vec::new(), Vec::new());
                     strikes(seed, tick, p.dir, 1.0, &mut sa);
                     strikes(seed, tick, p.dir, 1.0, &mut sb);
@@ -573,19 +704,45 @@ mod tests {
     #[test]
     fn another_seed_gives_other_weather() {
         let p = land(40.0, 10.0);
+        let (mut one, mut two) = (Planet::new(1), Planet::new(2));
         let differs = (0..200).any(|k| {
             let tick = f64::from(k) * 600.0;
-            conditions(1, tick, &p, 0.5) != conditions(2, tick, &p, 0.5)
+            one.at(tick, &p, 0.5) != two.at(tick, &p, 0.5)
         });
         assert!(differs);
     }
 
     #[test]
+    fn the_weather_follows_the_map_and_has_none_before_it() {
+        let p = land(45.0, 30.0);
+        let clear = conditions(1, 100.0, &p, 0.5, None);
+        assert_eq!((clear.cloud, clear.rain, clear.storm), (0.0, 0.0, 0.0));
+        let deep = Sky {
+            now: 0.95,
+            past: [0.95; 3],
+        };
+        let shower = conditions(1, 100.0, &p, 0.5, Some(&deep));
+        assert_eq!(shower.cloud, 1.0);
+        assert!(shower.rain > 0.9 && shower.wet > 0.9);
+        let edge = Sky {
+            now: 0.6,
+            past: [0.95, 0.4, 0.4],
+        };
+        let after = conditions(1, 100.0, &p, 0.5, Some(&edge));
+        assert!(
+            after.cloud > 0.2 && after.rain == 0.0,
+            "cloud without rain at the edge"
+        );
+        assert!(after.wet > 0.7, "still wet from the rain half a minute ago");
+    }
+
+    #[test]
     fn the_weather_changes_smoothly_from_tick_to_tick() {
         let p = land(42.0, -20.0);
-        let mut last = conditions(7, 0.0, &p, 0.5);
+        let mut planet = Planet::new(7);
+        let mut last = planet.at(0.0, &p, 0.5);
         for k in 1..4000 {
-            let now = conditions(7, f64::from(k) * 5.0, &p, 0.5);
+            let now = planet.at(f64::from(k) * 5.0, &p, 0.5);
             for (a, b) in [
                 (last.cloud, now.cloud),
                 (last.rain, now.rain),
@@ -593,69 +750,106 @@ mod tests {
                 (last.sand, now.sand),
                 (last.wet, now.wet),
             ] {
-                assert!((a - b).abs() < 0.2, "a jump at tick {}", k * 5);
+                assert!(
+                    (a - b).abs() < 0.2,
+                    "a jump at tick {}: {last:?} -> {now:?}",
+                    k * 5
+                );
             }
             last = now;
         }
     }
 
-    /// Shares of the time with each kind of weather at a place, over many hours of play.
-    fn shares(place: &Place) -> (f32, f32, f32, f32, f32) {
-        let n = 3000;
-        let (mut cloud, mut rain, mut snow, mut sand, mut storm) = (0, 0, 0, 0, 0);
+    /// Shares of the game time with each kind of weather at a place over twenty game hours,
+    /// the sun going round with the day (6,000 ticks) and the seasons with the year:
+    /// (cloud, rain, snow, sand, storm, mist).
+    fn shares(planet: &mut Planet, place: &Place, seasons: bool) -> [f32; 6] {
+        let n = 6000;
+        let mut counts = [0u32; 6];
         for k in 0..n {
-            let c = conditions(11, f64::from(k) * 397.0, place, 0.6);
-            cloud += u32::from(c.cloud > 0.5);
-            rain += u32::from(c.rain > 0.3);
-            snow += u32::from(c.snow > 0.3);
-            sand += u32::from(c.sand > 0.3);
-            storm += u32::from(c.storm > 0.3);
+            let tick = f64::from(k) * 239.0;
+            let sun = (std::f32::consts::TAU * (tick as f32 / 6000.0)).sin();
+            let mut p = *place;
+            if seasons {
+                p.winter = winter((tick as f32 / YEAR_TICKS_F).fract());
+            }
+            let c = planet.at(tick, &p, sun);
+            // Cloud counts above ½, the rest above 0.3, as HD-3's shares did.
+            let values = [c.cloud, c.rain, c.snow, c.sand, c.storm, c.mist];
+            for ((count, v), limit) in counts
+                .iter_mut()
+                .zip(values)
+                .zip([0.5, 0.3, 0.3, 0.3, 0.3, 0.3])
+            {
+                *count += u32::from(v > limit);
+            }
         }
-        let share = |v: u32| v as f32 / n as f32;
-        (
-            share(cloud),
-            share(rain),
-            share(snow),
-            share(sand),
-            share(storm),
-        )
+        counts.map(|v| v as f32 / n as f32)
     }
 
+    const YEAR_TICKS_F: f32 = 72_000.0;
+
     #[test]
-    fn each_climate_gets_its_own_weather() {
-        let (cloud, rain, snow, sand, storm) = shares(&land(45.0, 30.0));
-        assert!((0.2..0.75).contains(&cloud), "temperate clouds {cloud}");
-        assert!((0.08..0.45).contains(&rain), "temperate rain {rain}");
-        assert_eq!(snow, 0.0, "no snow at 45° on low ground");
-        assert_eq!(sand, 0.0, "no sand at 45°");
-        assert!(storm < rain);
-
-        let (_, tropic_rain, _, _, tropic_storm) = shares(&land(3.0, 100.0));
-        assert!(tropic_rain > rain, "the tropics are wetter");
-        assert!(tropic_storm > 0.03, "storms in the tropics {tropic_storm}");
-
-        let (_, desert_rain, _, desert_sand, _) = shares(&land(24.0, -60.0));
-        assert!(
-            desert_sand > 0.08,
-            "sandstorms in the dry belt {desert_sand}"
-        );
-        assert!(
-            desert_rain < 0.1,
-            "little rain in the dry belt {desert_rain}"
-        );
-
-        let (_, polar_rain, polar_snow, polar_sand, polar_storm) = shares(&land(-70.0, 0.0));
-        assert!(polar_snow > 0.08, "snow at high latitude {polar_snow}");
-        assert_eq!(polar_rain, 0.0);
-        assert_eq!(polar_sand, 0.0);
-        assert_eq!(polar_storm, 0.0, "no thunderstorms over the ice");
-
+    fn each_climate_gets_its_own_weather_now_and_then() {
+        let mut planet = Planet::new(1);
+        let mut report = String::new();
+        let mut row = |name: &str, place: &Place, planet: &mut Planet| {
+            let s = shares(planet, place, true);
+            report.push_str(&format!(
+                "{name:18} cloud {:.2} rain {:.2} snow {:.2} sand {:.2} storm {:.2} mist {:.2}\n",
+                s[0], s[1], s[2], s[3], s[4], s[5]
+            ));
+            s
+        };
+        let tropics = row("tropics 5", &land(5.0, 30.0), &mut planet);
+        let belt = row("dry belt 24", &land(24.0, 30.0), &mut planet);
+        let temperate = row("temperate 45 land", &land(45.0, 30.0), &mut planet);
         let sea = Place {
+            land: false,
+            height: 0.0,
+            ..land(45.0, 30.0)
+        };
+        let temperate_sea = row("temperate 45 sea", &sea, &mut planet);
+        let high = row("high 62", &land(62.0, 30.0), &mut planet);
+        println!("{report}");
+        // Temperate: clouds a third of the time or less, rain and mist now and then.
+        assert!(
+            (0.12..0.4).contains(&temperate[0]),
+            "cloud {}",
+            temperate[0]
+        );
+        assert!(
+            (0.02..0.15).contains(&temperate[1]),
+            "rain {}",
+            temperate[1]
+        );
+        assert!(temperate[4] < 0.05, "storms {}", temperate[4]);
+        assert!(temperate[5] < 0.15 && temperate_sea[5] < 0.18, "mist");
+        assert!(temperate_sea[5] > 0.0, "some mist over the water");
+        // The tropics are wetter and get the storms; the dry belt gets sand now and then.
+        assert!(tropics[1] > temperate[1], "the tropics are wetter");
+        assert!(
+            tropics[4] > 0.0 && tropics[4] < 0.1,
+            "storms {}",
+            tropics[4]
+        );
+        assert!((0.02..0.15).contains(&belt[3]), "sand {}", belt[3]);
+        assert!(belt[1] < 0.05, "little rain in the dry belt");
+        // High latitudes snow in winter.
+        assert!(high[2] > 0.0, "snow at 62°");
+        let polar = shares(&mut planet, &land(-75.0, 0.0), true);
+        assert_eq!(polar[1], 0.0, "no rain over the ice");
+        assert_eq!(polar[4], 0.0, "no thunderstorms over the ice");
+        let belt_sea = Place {
             land: false,
             height: 0.0,
             ..land(24.0, -60.0)
         };
-        assert_eq!(shares(&sea).3, 0.0, "no sandstorms at sea");
+        assert_eq!(
+            shares(&mut planet, &belt_sea, true)[3],
+            0.0,
+            "no sandstorms at sea"
+        );
     }
 
     #[test]
@@ -663,8 +857,11 @@ mod tests {
         assert!((winter(0.75) - 1.0).abs() < 1e-6, "midwinter");
         assert!(winter(0.25).abs() < 1e-6, "midsummer");
         assert!((winter(0.0) - 0.5).abs() < 1e-6 && (winter(0.5) - 0.5).abs() < 1e-6);
+        assert_eq!(snow_line(0.0), 70.0);
+        assert_eq!(snow_line(1.0), 26.0);
         let at_winter = |w: f32| Place {
             winter: w,
+            height: 0.3,
             ..land(52.0, 10.0)
         };
         let summer = climate(&at_winter(0.0)).cold;
@@ -672,17 +869,36 @@ mod tests {
         let deep = climate(&at_winter(1.0)).cold;
         assert!(summer < spring && spring < deep, "{summer} {spring} {deep}");
         assert_eq!(summer, 0.0, "no snow at 52° in summer");
-        let (_, _, winter_snow, _, _) = shares(&at_winter(1.0));
-        let (_, _, summer_snow, _, _) = shares(&at_winter(0.0));
-        assert!(winter_snow > 0.05 && summer_snow == 0.0);
-        // The tropics hardly notice.
-        let tropic = |w: f32| {
-            climate(&Place {
-                winter: w,
-                ..land(5.0, 0.0)
-            })
+        // Snow lies at 52° in winter and not in summer; never near the equator.
+        assert_eq!(snow_lying(&at_winter(1.0)), 1.0);
+        assert_eq!(snow_lying(&at_winter(0.0)), 0.0);
+        let equator = |w: f32| Place {
+            winter: w,
+            height: 0.3,
+            ..land(8.0, 0.0)
         };
-        assert_eq!(tropic(0.0), tropic(1.0));
+        assert_eq!(snow_lying(&equator(1.0)), 0.0);
+        assert_eq!(climate(&equator(0.0)), climate(&equator(1.0)));
+        // At 62° four seasons: snow in winter, none in summer, and it comes and goes smoothly.
+        let high = |w: f32| Place {
+            winter: w,
+            height: 0.3,
+            ..land(62.0, 0.0)
+        };
+        assert_eq!(snow_lying(&high(1.0)), 1.0);
+        assert_eq!(snow_lying(&high(0.0)), 0.0);
+        let mut last = snow_lying(&high(0.0));
+        for k in 1..=100 {
+            let now = snow_lying(&high(k as f32 / 100.0));
+            assert!(now >= last && now - last < 0.15);
+            last = now;
+        }
+        // High ground keeps its snow all year.
+        let peak = Place {
+            height: 4.8,
+            ..at_winter(0.0)
+        };
+        assert_eq!(snow_lying(&peak), 1.0);
     }
 
     #[test]
@@ -696,63 +912,29 @@ mod tests {
             height: 0.1,
             winter: 0.5,
         };
-        let dawn = (0..50)
-            .map(|k| conditions(3, f64::from(k) * 1000.0, &low, 0.03).mist)
+        let dawn = (0..400)
+            .map(|k| conditions(3, f64::from(k) * 1000.0, &low, 0.03, None).mist)
             .sum::<f32>();
-        let noon = (0..50)
-            .map(|k| conditions(3, f64::from(k) * 1000.0, &low, 0.95).mist)
+        let noon = (0..400)
+            .map(|k| conditions(3, f64::from(k) * 1000.0, &low, 0.95, None).mist)
             .sum::<f32>();
         assert!(dawn > 3.0 * noon, "dawn {dawn}, noon {noon}");
+        assert!(dawn > 0.0);
     }
 
     #[test]
-    fn snow_cover_builds_slowly_and_wet_ground_dries_slowly() {
-        let p = land(-70.0, 0.0);
-        // Find a snowfall that starts after a dry spell and check the cover lags it.
-        let mut found = false;
-        let mut dry = 0;
-        for k in 0..20_000 {
-            let tick = f64::from(k) * 40.0;
-            let c = conditions(5, tick, &p, 0.5);
-            if c.snow < 0.05 {
-                dry += 1;
-                continue;
-            }
-            if dry > 100 {
-                // The first flakes after a dry spell: little lies yet.
-                assert!(c.snow_cover < 0.5, "cover {} at once", c.snow_cover);
-                let later = conditions(5, tick + 2400.0, &p, 0.5);
-                if later.snow > 0.3 {
-                    assert!(later.snow_cover > c.snow_cover);
-                    found = true;
-                    break;
-                }
-            }
-            dry = 0;
+    fn lightning_strikes_now_and_then_in_a_storm() {
+        // Counted at their first tick, over half an hour under a full storm: about three a
+        // minute round the place looked at (HD-3 had some forty).
+        let mut out = Vec::new();
+        let minutes = 30;
+        let mut count = 0;
+        for t in 0..minutes * 1200 {
+            strikes(1, f64::from(t), at(10.0, 20.0), 1.0, &mut out);
+            count += out.iter().filter(|s| (0.0..1.0).contains(&s.age)).count();
         }
-        assert!(found, "a snowfall was found");
-
-        let q = land(45.0, 30.0);
-        let mut seen = false;
-        for k in 0..20_000 {
-            let tick = f64::from(k) * 40.0;
-            let c = conditions(5, tick, &q, 0.5);
-            if c.rain > 0.5 {
-                let after = (1..200)
-                    .map(|j| conditions(5, tick + f64::from(j) * 40.0, &q, 0.5))
-                    .find(|c| c.rain < 0.02);
-                if let Some(after) = after {
-                    assert!(
-                        after.wet > 0.3,
-                        "still wet as the rain stops: {}",
-                        after.wet
-                    );
-                    seen = true;
-                    break;
-                }
-            }
-        }
-        assert!(seen, "a shower was found");
+        let per_minute = count as f32 / minutes as f32;
+        assert!((1.5..6.0).contains(&per_minute), "{per_minute} a minute");
     }
 
     #[test]
@@ -794,6 +976,10 @@ mod tests {
         assert_eq!(Show::from_setting(Some("Storm")), Some(Show::Storm));
         assert_eq!(Show::from_setting(Some("sandstorm")), Some(Show::Sand));
         assert_eq!(Show::from_setting(Some("tornado")), None);
+        assert_eq!(season_from_setting(None), None);
+        assert_eq!(season_from_setting(Some("Winter")), Some(0.75));
+        assert_eq!(season_from_setting(Some("1.25")), Some(0.25));
+        assert_eq!(season_from_setting(Some("monsoon")), None);
     }
 
     #[test]

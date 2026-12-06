@@ -4,9 +4,10 @@
 //!
 //! - **In the game's programs** (terrain, sea, features, models, grass, stains; the `shader`
 //!   hook): per-pixel distance fog and mist in the low ground, coloured by the sky and the sun;
-//!   cloud shadows drifting over everything, and the clouds themselves seen from above; wet
-//!   ground with a sheen, puddles and rings where drops strike; snow settling on what faces up;
-//!   lightning lighting the world (`assets/shaders/weather.glsl`). The values reach the programs
+//!   the shadows of the planet's cloud layer drifting over everything (its weather map, bound
+//!   through the `samplers` hook, HD-3b); wet ground with a sheen, puddles and rings where drops
+//!   strike; snow lying by the season on what faces up, the same at every zoom; lightning
+//!   lighting the world (`assets/shaders/weather.glsl`). The values reach the programs
 //!   through one uniform block ([`super::block`]), filled before the world of a planet is drawn
 //!   and cleared after the frame, so every other picture is the community's.
 //! - **After the world** (the `atmosphere` hook): a veil over the sky, grey under cloud, hazy in
@@ -23,12 +24,36 @@ use rom_app::rom_render::{Atmosphere, FrameContext, ShaderSource, TileKind, Wind
 
 use super::ShaderEdit;
 use super::block::{Block, UniformBlock};
+use super::cloudmap;
+use super::clouds::Clouds;
 use super::glow::{self, Mesh, dot, length, normalize, scale, sub};
 use super::precip::{self, Volume};
-use super::weather::{self, Conditions, Level, Place, Show, Strike, smoothstep};
+use super::weather::{self, Conditions, Level, Place, Show, Sky, Strike, smoothstep};
 
 /// The GLSL pieces inserted into the game's programs.
 const WEATHER_GLSL: &str = include_str!("../../../../assets/shaders/weather.glsl");
+/// The weather map's lookups, before the weather when the programs read the map (HD-3b).
+pub const CLOUDS_GLSL: &str = include_str!("../../../../assets/shaders/clouds.glsl");
+/// The sampler of the weather map in the game's programs (HD-3b).
+pub const MAP_SAMPLER: &str = "hdCloudMap";
+
+/// The constants the GLSL pieces read, written from the Rust ones they mirror; with `map`, the
+/// weather map's sampler and lookups too.
+pub fn glsl_prelude(map: bool) -> String {
+    let mut out = format!(
+        "const float HD_SNOW_SUMMER = {:.1};\nconst float HD_SNOW_SWING = {:.1};\n\
+         const float HD_CLOUD_EDGE = {:.3};\nconst float HD_CLOUD_BODY = {:.3};\n",
+        weather::SNOW_LINE_SUMMER,
+        weather::SNOW_LINE_SWING,
+        cloudmap::EDGE,
+        cloudmap::BODY,
+    );
+    if map {
+        out.push_str("#define HD_CLOUD_MAP 1\n");
+        out.push_str(CLOUDS_GLSL);
+    }
+    out
+}
 
 /// The schedule's seed from the match's seed (the frame's, the same for every player of the
 /// match): both halves folded together.
@@ -64,6 +89,10 @@ pub fn ground_wind(wind: &Wind, up: [f32; 3]) -> [f32; 3] {
 pub struct Weather {
     level: Level,
     show: Option<Show>,
+    /// The programs read the weather map (the cloud layer is on, HD-3b).
+    map: bool,
+    /// The season shown instead of the game's ([`weather::SEASON_SETTING`]).
+    season: Option<f32>,
     block: Option<UniformBlock>,
     /// What the frame's weather is, from the stage before the world to the one after it.
     view: Option<View>,
@@ -77,6 +106,8 @@ impl Default for Weather {
         Weather {
             level: Level::Full,
             show: None,
+            map: false,
+            season: None,
             block: None,
             view: None,
             mesh: Mesh::default(),
@@ -95,8 +126,9 @@ impl std::fmt::Debug for Weather {
 }
 
 impl Weather {
-    /// Reads the settings and makes the uniform block (none when the weather is off).
-    pub fn load(_rl: &mut RaylibHandle, _thread: &RaylibThread) -> Weather {
+    /// Reads the settings and makes the uniform block (none when the weather is off). With `map`,
+    /// the programs read the weather map ([`MAP_SAMPLER`]).
+    pub fn load(_rl: &mut RaylibHandle, _thread: &RaylibThread, map: bool) -> Weather {
         let level = Level::from_setting(std::env::var(weather::WEATHER_SETTING).ok().as_deref());
         let show = Show::from_setting(std::env::var(weather::SHOW_SETTING).ok().as_deref());
         let block = if level == Level::Off {
@@ -111,17 +143,29 @@ impl Weather {
         Weather {
             level: if block.is_some() { level } else { Level::Off },
             show,
+            map,
+            season: weather::season_from_setting(
+                std::env::var(weather::SEASON_SETTING).ok().as_deref(),
+            ),
             block,
             ..Weather::default()
         }
     }
 
-    /// Each frame of a planet, before and after the world.
+    /// Whether the program `name`, as the weather edits it, reads the weather map: the texture
+    /// the `samplers` hook binds to [`MAP_SAMPLER`].
+    pub fn takes_map(&self, name: &str) -> bool {
+        self.map && self.level != Level::Off && hookup(name).is_some()
+    }
+
+    /// Each frame of a planet, before and after the world, under the planet's weather map
+    /// (`clouds`).
     pub fn draw(
         &mut self,
         stage: Atmosphere,
         world: &mut WorldPass<'_, '_, '_>,
         frame: &FrameContext,
+        clouds: &mut Clouds,
     ) {
         if self.level == Level::Off || self.block.is_none() {
             return;
@@ -129,7 +173,23 @@ impl Weather {
         let seed = schedule_seed(frame.seed);
         match stage {
             Atmosphere::BeforeWorld => {
-                self.view = View::of(frame, self.level, self.show, seed);
+                let shown;
+                let frame = match self.season {
+                    Some(year) => {
+                        let mut f = frame.clone();
+                        f.season.year = year;
+                        f.season.local = if f.season.southern {
+                            (year + 0.5).fract()
+                        } else {
+                            year
+                        };
+                        shown = f;
+                        &shown
+                    }
+                    None => frame,
+                };
+                let sky = clouds.sky(frame);
+                self.view = View::of(frame, self.level, self.show, seed, sky.as_ref());
                 let storm = self.view.as_ref().map_or(0.0, |v| v.now.storm);
                 weather::strikes(
                     seed,
@@ -141,7 +201,10 @@ impl Weather {
                 let block = match &mut self.view {
                     Some(view) => {
                         view.light_up(&self.strikes, frame);
-                        view.block(seed)
+                        let mut block = view.block(seed);
+                        let shown = self.show.map(|_| view.now.cloud.max(view.now.storm));
+                        clouds.ground(frame, view, shown, &mut block);
+                        block
                     }
                     None => Block::off(),
                 };
@@ -176,7 +239,7 @@ impl ShaderEdit for Weather {
         if self.level == Level::Off {
             return None;
         }
-        let edited = edit_fragment(name, fragment);
+        let edited = edit_fragment(name, fragment, self.map);
         if edited.is_none() && hookup(name).is_some() {
             eprintln!("ascension-hd: the {name} program is not as expected; no weather in it");
         }
@@ -216,9 +279,10 @@ fn hookup(name: &str) -> Option<Hookup> {
 }
 
 /// The program `name`'s fragment stage with the weather: its `main` renamed and run first, then
-/// its colour passed through `hdWeather`. `None` for a program the weather leaves, or one whose
-/// sources are not as expected (it then keeps the game's).
-pub fn edit_fragment(name: &str, fragment: &str) -> Option<String> {
+/// its colour passed through `hdWeather`; with `map`, reading the weather map. `None` for a
+/// program the weather leaves, or one whose sources are not as expected (it then keeps the
+/// game's).
+pub fn edit_fragment(name: &str, fragment: &str, map: bool) -> Option<String> {
     let hook = hookup(name)?;
     let needs = [
         format!(" {};", hook.world),
@@ -235,7 +299,11 @@ pub fn edit_fragment(name: &str, fragment: &str) -> Option<String> {
     {
         return None;
     }
-    let mut out = fragment.replace("void main()", &format!("{WEATHER_GLSL}\nvoid hdMain()"));
+    let prelude = glsl_prelude(map);
+    let mut out = fragment.replace(
+        "void main()",
+        &format!("{prelude}\n{WEATHER_GLSL}\nvoid hdMain()"),
+    );
     out.push_str(&format!(
         "\nvoid main() {{\n    hdMain();\n    if (hdOn() && {when}) {{\n        \
          finalColor.rgb = hdWeather(finalColor.rgb, {world}, {normal}, {kind});\n    }}\n}}\n",
@@ -283,12 +351,20 @@ pub struct View {
     /// The wind along the ground at the point looked at, tiles a game second
     /// ([`ground_wind`]).
     pub wind: [f32; 3],
+    /// The share of the year gone in the north (the frame's season).
+    pub year: f32,
 }
 
 impl View {
-    /// The weather of `frame`, or `None` where there is none: not a planet, a body without
-    /// air, or space.
-    pub fn of(frame: &FrameContext, level: Level, show: Option<Show>, seed: u32) -> Option<View> {
+    /// The weather of `frame` under the weather map's `sky` over the point looked at, or `None`
+    /// where there is none: not a planet, a body without air, or space.
+    pub fn of(
+        frame: &FrameContext,
+        level: Level,
+        show: Option<Show>,
+        seed: u32,
+        sky: Option<&Sky>,
+    ) -> Option<View> {
         if !frame.planet || !frame.air || level == Level::Off || frame.planet_radius <= 0.0 {
             return None;
         }
@@ -308,7 +384,8 @@ impl View {
             height: ground,
             winter: weather::winter(frame.season.local),
         };
-        let mut now = weather::conditions_or(show, seed, frame.render_tick, &place, sun_height);
+        let mut now =
+            weather::conditions_or(show, seed, frame.render_tick, &place, sun_height, sky);
         let amount = level.amount();
         for v in [
             &mut now.rain,
@@ -339,6 +416,7 @@ impl View {
             match_seconds: (frame.render_tick / weather::TICKS_PER_SECOND) as f32,
             radius,
             wind: ground_wind(&frame.wind, up),
+            year: frame.season.year,
         };
         view.fog = view.fog_colour();
         Some(view)
@@ -409,16 +487,12 @@ impl View {
             self.match_seconds * CLOUD_SPEED * CLOUD_SCALE,
         );
         let cover = c.cloud.max(c.storm);
-        // The full weather has the fine detail, cloud shadows and banks of mist (two octaves of
-        // noise); the light weather leaves them out, which costs small graphics cards the most.
-        // Seen from above, the clouds take three octaves (two in the light weather).
+        // The full weather has the fine detail and banks of mist (two octaves of noise); the
+        // light weather leaves them out, which costs small graphics cards the most. The clouds
+        // and their shadows are the weather map's (HD-3b, [`Clouds::ground`]), not the noise's:
+        // its cover here is 0.
         let full = self.amount >= 1.0;
-        let octaves = match (full, self.clouds_from_above() > 0.0) {
-            (true, false) => 2,
-            (true, true) => 3,
-            (false, false) => 0,
-            (false, true) => 2,
-        };
+        let octaves = if full { 2 } else { 0 };
         let flags = 1 | if full { 2 } else { 0 };
         Block {
             fog: [self.fog[0], self.fog[1], self.fog[2], 0.0],
@@ -436,14 +510,9 @@ impl View {
                 glow[2] + sun_white[2],
                 0.0,
             ],
-            ground: [
-                c.wet * (0.5 + 0.5 * self.amount),
-                c.snow_cover,
-                c.rain,
-                self.seconds,
-            ],
-            cloud: [cover, 0.45, CLOUD_SCALE, CLOUD_HEIGHT],
-            drift: [drift[0], drift[1], drift[2], 0.7 * self.clouds_from_above()],
+            ground: [c.wet * (0.5 + 0.5 * self.amount), 0.0, c.rain, self.seconds],
+            cloud: [0.0, 0.45, CLOUD_SCALE, CLOUD_HEIGHT],
+            drift: [drift[0], drift[1], drift[2], 0.0],
             flash: [0.72, 0.78, 1.0, self.flash],
             grade: [
                 1.0 - 0.22 * cover - 0.15 * c.snow - 0.12 * c.sand,
@@ -451,15 +520,16 @@ impl View {
                 c.sand,
                 LOWLAND,
             ],
+            season: [
+                weather::winter(self.year),
+                weather::winter(self.year + 0.5),
+                1.0,
+                0.0,
+            ],
+            layer: [1.0, 0.0, 0.0, 0.0],
+            layer_at: [self.up[0], self.up[1], self.up[2], 0.0],
             seed: [seed, octaves, flags, 0],
         }
-    }
-
-    /// How much of the clouds shows from above: none until the camera is well over the cloud
-    /// layer, fading again toward the globe view (where one place's weather would cover it all).
-    fn clouds_from_above(&self) -> f32 {
-        smoothstep(CLOUD_HEIGHT * 1.3, CLOUD_HEIGHT * 2.2, self.altitude)
-            * (1.0 - smoothstep(160.0, 300.0, self.altitude))
     }
 
     /// The veil over the sky: overcast, haze and sand; lightning flashes it.
@@ -561,7 +631,7 @@ void main() {
 
     #[test]
     fn the_programs_run_their_own_main_then_the_weather() {
-        let edited = edit_fragment("terrain", PROGRAM).expect("terrain takes the weather");
+        let edited = edit_fragment("terrain", PROGRAM, false).expect("terrain takes the weather");
         assert!(edited.starts_with("#version 330\n"));
         assert_eq!(edited.matches("void main()").count(), 1);
         assert_eq!(edited.matches("void hdMain()").count(), 1);
@@ -571,13 +641,49 @@ void main() {
         let lighting = edited.find("float daylight(").unwrap();
         assert!(lighting < edited.find("uniform HdWeather").unwrap());
         // Another program, or sources not as expected, keep the game's.
-        assert_eq!(edit_fragment("sky", PROGRAM), None);
-        assert_eq!(edit_fragment("halo", PROGRAM), None);
-        assert_eq!(edit_fragment("shadow_depth", PROGRAM), None);
-        assert_eq!(edit_fragment("sea", PROGRAM), None, "no fragPosition");
-        assert_eq!(edit_fragment("model", PROGRAM), None, "no starLight");
-        assert_eq!(edit_fragment("terrain", "void main() {}"), None);
-        assert_eq!(edit_fragment("terrain", &edited), None, "not twice");
+        assert_eq!(edit_fragment("sky", PROGRAM, false), None);
+        assert_eq!(edit_fragment("halo", PROGRAM, false), None);
+        assert_eq!(edit_fragment("shadow_depth", PROGRAM, false), None);
+        assert_eq!(
+            edit_fragment("sea", PROGRAM, false),
+            None,
+            "no fragPosition"
+        );
+        assert_eq!(edit_fragment("model", PROGRAM, false), None, "no starLight");
+        assert_eq!(edit_fragment("terrain", "void main() {}", false), None);
+        assert_eq!(edit_fragment("terrain", &edited, false), None, "not twice");
+        assert!(!edited.contains("#define HD_CLOUD_MAP"));
+        // With the weather map, the programs read it (HD-3b); the constants come first.
+        let mapped = edit_fragment("terrain", PROGRAM, true).unwrap();
+        assert!(mapped.contains("uniform sampler2D hdCloudMap;"));
+        assert!(mapped.contains("#define HD_CLOUD_MAP 1"));
+        assert!(mapped.contains("vec2 hdCloudUv("));
+        let constants = mapped.find("const float HD_SNOW_SUMMER = 70.0;").unwrap();
+        assert!(constants < mapped.find("uniform HdWeather").unwrap());
+        assert!(constants < mapped.find("#ifdef HD_CLOUD_MAP").unwrap());
+    }
+
+    #[test]
+    fn snow_lies_by_the_season_and_the_map_is_read_only_with_the_layer() {
+        let mut frame = planet_frame(10.0);
+        frame.season.year = 0.75;
+        let view = View::of(&frame, Level::Full, None, 1, None).unwrap();
+        let block = view.block(1);
+        assert_eq!(block.season[0], 1.0, "midwinter in the north");
+        assert!(block.season[1].abs() < 1e-6, "midsummer in the south");
+        assert_eq!(block.season[2], 1.0, "snow lies");
+        assert_eq!(block.ground[1], 0.0);
+        assert_eq!(block.cloud[0], 0.0, "no noise clouds: the map's only");
+        assert_eq!(block.drift[3], 0.0);
+        assert_eq!(block.layer[3], 0.0, "no map until the layer binds one");
+        let off = Weather::default();
+        assert!(!off.takes_map("terrain"));
+        let on = Weather {
+            map: true,
+            ..Weather::default()
+        };
+        assert!(on.takes_map("terrain") && on.takes_map("grass"));
+        assert!(!on.takes_map("sky") && !on.takes_map("body"));
     }
 
     #[test]
@@ -620,22 +726,34 @@ void main() {
     fn there_is_no_weather_in_space() {
         let space = FrameContext::default();
         assert!(!space.planet);
-        assert_eq!(View::of(&space, Level::Full, None, 1), None);
-        assert_eq!(View::of(&space, Level::Full, Some(Show::Storm), 1), None);
+        assert_eq!(View::of(&space, Level::Full, None, 1, None), None);
+        assert_eq!(
+            View::of(&space, Level::Full, Some(Show::Storm), 1, None),
+            None
+        );
         let mut airless = planet_frame(100.0);
         airless.ground = Some(GroundInView {
             kind: TileKind::Space,
             height: 0.0,
             altitude: 10.0,
         });
-        assert_eq!(View::of(&airless, Level::Full, Some(Show::Rain), 1), None);
+        assert_eq!(
+            View::of(&airless, Level::Full, Some(Show::Rain), 1, None),
+            None
+        );
         let moon = FrameContext {
             air: false,
             ..planet_frame(100.0)
         };
-        assert_eq!(View::of(&moon, Level::Full, Some(Show::Storm), 1), None);
+        assert_eq!(
+            View::of(&moon, Level::Full, Some(Show::Storm), 1, None),
+            None
+        );
         let rain = Some(Show::Rain);
-        assert_eq!(View::of(&planet_frame(1.0), Level::Off, rain, 1), None);
+        assert_eq!(
+            View::of(&planet_frame(1.0), Level::Off, rain, 1, None),
+            None
+        );
         let mut weather = Weather::default();
         weather.end_frame();
         assert!(weather.view.is_none());
@@ -644,8 +762,8 @@ void main() {
     #[test]
     fn the_same_seed_and_tick_give_the_same_frame_weather() {
         for tick in [0.0, 777.5, 54_321.0] {
-            let a = View::of(&planet_frame(tick), Level::Full, None, 42).unwrap();
-            let b = View::of(&planet_frame(tick), Level::Full, None, 42).unwrap();
+            let a = View::of(&planet_frame(tick), Level::Full, None, 42, None).unwrap();
+            let b = View::of(&planet_frame(tick), Level::Full, None, 42, None).unwrap();
             assert_eq!(a, b);
             assert_eq!(a.block(42), b.block(42));
             assert!(a.block(42).is_on());
@@ -669,8 +787,8 @@ void main() {
             bearing_deg: 90.0,
             strength: 1.0,
         };
-        let a = View::of(&calm, Level::Full, Some(Show::Rain), 1).unwrap();
-        let b = View::of(&gale, Level::Full, Some(Show::Rain), 1).unwrap();
+        let a = View::of(&calm, Level::Full, Some(Show::Rain), 1, None).unwrap();
+        let b = View::of(&gale, Level::Full, Some(Show::Rain), 1, None).unwrap();
         assert!(length(b.wind) > 4.0 * length(a.wind));
         assert!(dot(b.wind, b.up).abs() < 1e-4, "along the ground");
         // Winter at the place looked at reaches the schedule.
@@ -678,24 +796,24 @@ void main() {
         deep_winter.season.local = 0.75;
         let mut summer = planet_frame(10.0);
         summer.season.local = 0.25;
-        let w = View::of(&deep_winter, Level::Full, None, 1).unwrap();
-        let s = View::of(&summer, Level::Full, None, 1).unwrap();
+        let w = View::of(&deep_winter, Level::Full, None, 1, None).unwrap();
+        let s = View::of(&summer, Level::Full, None, 1, None).unwrap();
         assert!(w.now.snow_cover >= s.now.snow_cover);
     }
 
     #[test]
     fn fog_keeps_the_play_readable_and_light_is_lighter() {
         for show in [Show::Mist, Show::Sand, Show::Snow, Show::Storm] {
-            let full = View::of(&planet_frame(10.0), Level::Full, Some(show), 1).unwrap();
-            let light = View::of(&planet_frame(10.0), Level::Light, Some(show), 1).unwrap();
+            let full = View::of(&planet_frame(10.0), Level::Full, Some(show), 1, None).unwrap();
+            let light = View::of(&planet_frame(10.0), Level::Light, Some(show), 1, None).unwrap();
             let (bf, bl) = (full.block(1), light.block(1));
             assert!(bf.caps[0] <= 0.55, "{show:?}: near cap {}", bf.caps[0]);
             assert!(bf.caps[0] * bf.caps[2] <= 0.31, "units stay readable");
             assert!(bl.fog_shape[0] <= bf.fog_shape[0]);
             assert!(bl.caps[0] < bf.caps[0]);
         }
-        let clear = View::of(&planet_frame(10.0), Level::Full, Some(Show::Clear), 1).unwrap();
-        let sand = View::of(&planet_frame(10.0), Level::Full, Some(Show::Sand), 1).unwrap();
+        let clear = View::of(&planet_frame(10.0), Level::Full, Some(Show::Clear), 1, None).unwrap();
+        let sand = View::of(&planet_frame(10.0), Level::Full, Some(Show::Sand), 1, None).unwrap();
         assert!(sand.block(1).fog_shape[0] > 5.0 * clear.block(1).fog_shape[0]);
         assert!(sand.fog[0] > sand.fog[2], "a sandstorm is brown");
     }
@@ -704,7 +822,7 @@ void main() {
     fn far_out_the_weather_fades() {
         let mut far = planet_frame(10.0);
         far.eye = [0.0, 500.0, 0.0];
-        let view = View::of(&far, Level::Full, Some(Show::Rain), 1).unwrap();
+        let view = View::of(&far, Level::Full, Some(Show::Rain), 1, None).unwrap();
         assert_eq!(view.near, 0.0);
         let mut mesh = Mesh::default();
         mesh.begin(far.eye, view.up);
@@ -715,7 +833,7 @@ void main() {
     #[test]
     fn rain_and_a_veil_over_the_sky_are_drawn() {
         let frame = planet_frame(10.0);
-        let view = View::of(&frame, Level::Full, Some(Show::Storm), 1).unwrap();
+        let view = View::of(&frame, Level::Full, Some(Show::Storm), 1, None).unwrap();
         let mut mesh = Mesh::default();
         mesh.begin(frame.eye, view.up);
         view.fill(&mut mesh, &frame, 1, &[]);

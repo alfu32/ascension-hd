@@ -8,6 +8,8 @@
 //! | [`atmosphere`] | `atmosphere` and `shader`: fog and weather | HD-3 |
 //! | [`weather`] | the weather schedule: what the weather is, where and when | HD-3 |
 //! | [`precip`] | rain, snow, sand, lightning and the sky's veil drawn into the world | HD-3 |
+//! | [`cloudmap`] | each planet's weather map: the clouds, and where rain and snow fall | HD-3b |
+//! | [`clouds`] | `body_in_space` and `samplers`: the cloud layer from orbit, the system view and the ground | HD-3b |
 //! | [`block`] | the uniform block the weather reaches the game's programs through | HD-3 |
 //! | [`post`] | `post_process`: bloom and grading | HD-2, HD-3 |
 //! | [`glow`] | soft light drawn into the world (used by [`shots`]) | HD-2 |
@@ -22,6 +24,8 @@
 pub mod atmosphere;
 pub mod bake;
 pub mod block;
+pub mod cloudmap;
+pub mod clouds;
 pub mod detail;
 pub mod direct;
 pub mod figure;
@@ -36,14 +40,15 @@ pub mod weather;
 
 use rom_app::rom_render::raylib::prelude::{RaylibHandle, RaylibThread, RenderTexture2D};
 use rom_app::rom_render::{
-    Atmosphere, FrameContext, ModelLook, ModelOverride, ProjectileGeometry, RenderExtension,
-    ShaderSource, Shots, WorldPass,
+    Atmosphere, BodyInView, FrameContext, ModelLook, ModelOverride, ProjectileGeometry,
+    RenderExtension, SamplerTexture, ShaderSource, Shots, WorldPass,
 };
 
 /// The HD look, made once on the render thread; it owns every GPU object of its modules.
 pub struct HdLook {
     shots: shots::Tracers,
     atmosphere: atmosphere::Weather,
+    clouds: clouds::Clouds,
     post: post::Post,
     models: models::Models,
     direct: direct::Direct,
@@ -52,9 +57,11 @@ pub struct HdLook {
 impl HdLook {
     /// Loads every module's shaders, textures and meshes, with raylib's GL context current.
     pub fn load(rl: &mut RaylibHandle, thread: &RaylibThread) -> HdLook {
+        let clouds = clouds::Clouds::load(rl, thread);
         HdLook {
             shots: shots::Tracers::load(rl, thread),
-            atmosphere: atmosphere::Weather::load(rl, thread),
+            atmosphere: atmosphere::Weather::load(rl, thread, clouds.ground_texture().is_some()),
+            clouds,
             post: post::Post::load(rl, thread),
             models: models::Models::load(rl, thread),
             direct: direct::Direct::load(rl, thread),
@@ -78,6 +85,10 @@ impl RenderExtension for HdLook {
         changed
     }
 
+    fn samplers(&mut self, name: &str) -> Vec<SamplerTexture> {
+        self.clouds.samplers(self.atmosphere.takes_map(name))
+    }
+
     fn model(&mut self, look: &ModelLook) -> Option<ModelOverride> {
         self.models.model(look)
     }
@@ -98,7 +109,16 @@ impl RenderExtension for HdLook {
         world: &mut WorldPass<'_, '_, '_>,
         frame: &FrameContext,
     ) {
-        self.atmosphere.draw(stage, world, frame);
+        self.atmosphere.draw(stage, world, frame, &mut self.clouds);
+    }
+
+    fn body_in_space(
+        &mut self,
+        world: &mut WorldPass<'_, '_, '_>,
+        body: &BodyInView,
+        frame: &FrameContext,
+    ) {
+        self.clouds.body(world, body, frame);
     }
 
     fn post_process(
@@ -114,6 +134,8 @@ impl RenderExtension for HdLook {
         // The frame is finished: the game's programs draw as the community's until the next
         // planet's world.
         self.atmosphere.end_frame();
+        // Some of a wanted weather map, within the frame's budget.
+        self.clouds.end_frame();
     }
 }
 
@@ -160,6 +182,7 @@ mod tests {
         HdLook {
             shots: shots::Tracers::default(),
             atmosphere: atmosphere::Weather::default(),
+            clouds: clouds::Clouds::default(),
             post: post::Post::default(),
             models: models::Models::default(),
             direct: direct::Direct::default(),
@@ -187,7 +210,8 @@ mod tests {
                 "{name}: sources not as the game's are kept"
             );
             if !WEATHER_PROGRAMS.contains(&name) {
-                assert!(atmosphere::edit_fragment(name, "void main() {}").is_none());
+                assert!(atmosphere::edit_fragment(name, "void main() {}", true).is_none());
+                assert!(look.samplers(name).is_empty());
             }
         }
     }
