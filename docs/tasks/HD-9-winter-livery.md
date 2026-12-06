@@ -25,7 +25,20 @@ the premium layer); the same rules go into public task 222.
    building's look; units: at most a light dusting (or none; say which reads better); never on
    the player-colour parts (find how the shader knows them: the material, a uniform or the
    vertex colour; if it cannot tell them, stop and report the hook needed).
-3. Show nothing else new; `ASCENSION_HD_SEASON` still pins a season for pictures.
+3. **Patches, not a coat** (owner, 2026-12-06: "decorate the buildings with a few patches of
+   white in winter"): on buildings the snow shows as a few patches on roofs and ledges (broken up
+   by the noise, a different pattern per building), not a uniform cover.
+4. **Winter lights** (owner, same day: "maybe add Christmas lights randomly: strings of colour
+   light-emitting points that flicker"): in winter, a random share of buildings (deterministic
+   from the match seed and the building's id, say a quarter; more on cities than on military
+   buildings) carry strings of small coloured lights along their roof edges and eaves (from the
+   model's bounds or its top edges), in warm colours (red, green, gold, blue, white), each point
+   flickering or chasing gently at its own phase. They glow through HD-2's bloom, show most at
+   dusk and night and faintly by day, and come and go with the local season (the same winter
+   that lays the snow), on any planet with a winter. Cheap: one instanced draw of points or
+   billboards for all strings in view, none beyond a distance; switchable with
+   `ASCENSION_HD_LIGHTS=off`. Never on units, ruins or buildings under construction.
+5. `ASCENSION_HD_SEASON` still pins a season for pictures.
 
 ## Done when
 
@@ -34,6 +47,8 @@ the premium layer); the same rules go into public task 222.
 - **Screenshots** (game window only; never the desktop), with `ASCENSION_HD_SEASON` in winter:
   a city at high latitude with snow on its roofs and its player colours clearly visible; units in
   snow with their colours visible; two buildings at the same latitude, one in sun and one in
-  shade (or across the terminator), with the same snow.
+  shade (or across the terminator), with the same snow; a winter city at dusk and at night with
+  its strings of lights (a short clip or two frames showing the flicker).
+- **Bench:** frame time with and without the lights over a large winter city.
 
 Pin: public 0.185.0.
