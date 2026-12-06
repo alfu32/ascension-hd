@@ -1,7 +1,8 @@
-# CLAUDE.md: Ascension HD (private)
+# CLAUDE.md: Ascension HD
 
-The HD edition of Ascension — Rise of Man. **This repository is private.** Nothing from it may
-enter the public repository `alfu32/ascension`, in code, data, comments, commit messages or
+The HD edition of Ascension — Rise of Man. **This repository is public for viewing only**
+(owner, 2026-12-06: GitHub charges for releases of private repositories); its `LICENSE` grants
+no right but viewing. Nothing from it may enter the community repository `alfu32/ascension`, in code, data, comments, commit messages or
 issues there. The public repository only gains hooks whose defaults keep the community edition
 unchanged.
 
@@ -40,7 +41,7 @@ unchanged.
   `cargo clippy --workspace --all-targets --locked -- -D warnings` and
   `cargo test --workspace --locked`. Add screenshots of each visual change, taken through the
   game's `--script` path (window only, never the desktop).
-- **Releases** are private for now (Steam later). Tags have no `v` prefix. The HD version is
+- **Releases** are test builds published in this repository (owner 2026-12-06; Steam later). Tags have no `v` prefix. The HD version is
   `<public version>-hd.<n>`: for example `0.175.0-hd.1` is the first HD build on public 0.175.0.
 
 ## Orchestration

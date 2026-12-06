@@ -8,9 +8,9 @@
 # version from another folder, and packs it with the licences. Linux also checks that a short
 # match draws a picture under a virtual display, and builds an AppImage (+ zsync).
 #
-# Publishing (owner, 2026-12-06, for testing): a tag build ends in a release of this private
-# repository with every package attached, marked latest; only people with access to the
-# repository can see or download it. A build started by hand publishes nothing.
+# Publishing (owner, 2026-12-06, for testing): a tag build ends in a release of this repository
+# with every package attached, marked latest. The repository is public for viewing only; the
+# licence grants no other right. A build started by hand publishes nothing.
 name: Release
 
 on:
@@ -217,14 +217,14 @@ jobs:
           rm -f *.sha256
           sha256sum * > SHA256SUMS.txt
           ls -la
-      - name: Publish (private to this repository, marked latest)
+      - name: Publish (marked latest)
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 && { echo "release $VERSION exists"; exit 1; }
           cat > notes.md <<EOF
-          Ascension HD $VERSION (test build, private).
+          Ascension HD $VERSION (test build). All rights reserved; see LICENSE.
 
           - Linux: \`ascension-hd-$VERSION-linux-<arch>.AppImage\` (with zsync update information) or the portable \`.tar.gz\`.
           - Windows: the portable \`.zip\`.

@@ -1,7 +1,7 @@
 # Packaging the HD program
 
-How the HD program will ship. It is sold on Steam later; until then its builds are private
-(CLAUDE.md).
+How the HD program will ship. It is sold on Steam later; until then its builds are test releases of
+this repository, which is public for viewing only (CLAUDE.md, `LICENSE`).
 
 ## What ships
 
@@ -57,8 +57,9 @@ portable archives do.
   virtual display draws a real picture. Linux also builds an AppImage with zsync update
   information (`tools/release/appimage.py`, tools pinned in `packaging/appimage-inputs.json`).
   Each package is a workflow artefact (90 days). A tag build then publishes them as a release of
-  this private repository, marked latest (owner 2026-12-06, for testing): only people with
-  access to the repository can see or download it. No public release is made.
+  this repository, marked latest (owner 2026-12-06, for testing). The repository is public
+  for viewing only (owner 2026-12-06): the licence grants no right to redistribute or host the
+  builds.
 - **Steam (later):** one depot each for Linux x86_64 and Windows x64, holding the binary,
   `assets/` and the licences. The Steam build is made from a tag by the CI, signed on Windows
   as the public game is.
