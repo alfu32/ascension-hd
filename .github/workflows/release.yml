@@ -1,12 +1,16 @@
 # Copyright (c) 2026 alfu32. All rights reserved. See LICENSE in the repository root.
 # The HD release matrix (owner, 2026-12-05): built only for an HD tag (`<public version>-hd.<n>`,
 # equal to `version` in Cargo.toml) or by hand, so everyday pushes run the quick gate alone
-# (ci.yml). Every build is a private artefact of this repository; nothing is published.
+# (ci.yml).
 #
 # Linux x86_64 and aarch64 (ubuntu-22.04, as the public game's release), Windows x64 and arm64
 # (static C runtime), macOS arm64 and x86_64. Each job builds the release binary, checks its
 # version from another folder, and packs it with the licences. Linux also checks that a short
-# match draws a picture under a virtual display.
+# match draws a picture under a virtual display, and builds an AppImage (+ zsync).
+#
+# Publishing (owner, 2026-12-06, for testing): a tag build ends in a release of this private
+# repository with every package attached, marked latest; only people with access to the
+# repository can see or download it. A build started by hand publishes nothing.
 name: Release
 
 on:
@@ -60,7 +64,7 @@ jobs:
             libfontconfig1-dev libfreetype6-dev libx11-dev libxcursor-dev libxrandr-dev \
             libxinerama-dev libxi-dev libgl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libasound2-dev \
-            xvfb x11-utils imagemagick xkb-data libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri
+            xvfb x11-utils imagemagick xkb-data libvulkan1 mesa-vulkan-drivers libgl1-mesa-dri zsync
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: '1.99.1'
@@ -111,10 +115,15 @@ jobs:
           cp target/release/ascension-hd LICENSE THIRD-PARTY-NOTICES.md "dist/$out/"
           tar -C dist -czf "dist/$out.tar.gz" "$out"
           (cd dist && sha256sum "$out.tar.gz" > "$out.tar.gz.sha256")
+          rm -rf "dist/$out"
+      - name: AppImage (+ zsync)
+        run: python3 tools/release/appimage.py --arch ${{ matrix.arch }} --output dist
       - uses: actions/upload-artifact@v4
         with:
           name: ascension-hd-${{ needs.version.outputs.version }}-${{ matrix.target }}
-          path: dist/*.tar.gz*
+          path: |
+            dist/*.tar.gz*
+            dist/*.AppImage*
           if-no-files-found: error
           retention-days: 90
 
@@ -189,3 +198,40 @@ jobs:
             dist/*.tar.gz*
           if-no-files-found: error
           retention-days: 90
+
+  publish:
+    needs: [version, linux, desktop]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ascension-hd-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: |
+          cd dist
+          rm -f *.sha256
+          sha256sum * > SHA256SUMS.txt
+          ls -la
+      - name: Publish (private to this repository, marked latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 && { echo "release $VERSION exists"; exit 1; }
+          cat > notes.md <<EOF
+          Ascension HD $VERSION (test build, private).
+
+          - Linux: \`ascension-hd-$VERSION-linux-<arch>.AppImage\` (with zsync update information) or the portable \`.tar.gz\`.
+          - Windows: the portable \`.zip\`.
+          - macOS: portable \`.tar.gz\` archives (unsigned).
+
+          Checksums: \`SHA256SUMS.txt\`.
+          EOF
+          sed -i 's/^          //' notes.md
+          gh release create "$VERSION" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
+            --title "Ascension HD $VERSION" --notes-file notes.md

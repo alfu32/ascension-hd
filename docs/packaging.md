@@ -54,8 +54,11 @@ portable archives do.
   hand (`gh workflow run release.yml --ref <branch>`). It builds for Linux x86_64 and aarch64
   (ubuntu-22.04), Windows x64 and arm64 (static C runtime) and macOS arm64 and x86_64, checks
   each binary's version from another folder, and on Linux checks that a short match under a
-  virtual display draws a real picture. Each archive, with the licences, is a workflow
-  artefact of this private repository (90 days). No public release is made.
+  virtual display draws a real picture. Linux also builds an AppImage with zsync update
+  information (`tools/release/appimage.py`, tools pinned in `packaging/appimage-inputs.json`).
+  Each package is a workflow artefact (90 days). A tag build then publishes them as a release of
+  this private repository, marked latest (owner 2026-12-06, for testing): only people with
+  access to the repository can see or download it. No public release is made.
 - **Steam (later):** one depot each for Linux x86_64 and Windows x64, holding the binary,
   `assets/` and the licences. The Steam build is made from a tag by the CI, signed on Windows
   as the public game is.

@@ -1,0 +1,14 @@
+# Copyright (c) 2026 alfu32. All rights reserved. See LICENSE in the repository root.
+[Desktop Entry]
+Type=Application
+Name=Ascension HD
+GenericName=Real-Time Strategy
+Comment=Real-time strategy from early history to an age of galactic empires, HD edition
+Exec=ascension-hd
+Icon=ascension-hd
+Terminal=false
+StartupNotify=true
+StartupWMClass=ascension-hd-launcher
+Categories=Game;StrategyGame;
+Keywords=strategy;rts;history;space;empire;planet;
+X-AppImage-Version=@VERSION@

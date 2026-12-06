@@ -1,0 +1,11 @@
+#!/bin/sh
+# Copyright (c) 2026 alfu32. All rights reserved. See LICENSE in the repository root.
+set -eu
+app_root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+export PATH="$app_root/usr/bin:$PATH"
+# Sound plays through the system's ALSA library (AppImages take it from the system so its plugins
+# reach PulseAudio or PipeWire). Say so if it is missing.
+if command -v ldconfig >/dev/null 2>&1 && ! ldconfig -p 2>/dev/null | grep -q 'libasound\.so\.2 '; then
+  echo "Ascension HD needs the ALSA library libasound.so.2 (package alsa-lib, libasound2 or libasound2t64)." >&2
+fi
+exec "$app_root/usr/bin/ascension-hd" "$@"
