@@ -56,11 +56,32 @@ whose outputs are temperature, rain likelihood, cloud, rain/snow/storm and groun
    public game exposes (the existing hooks, `samplers`, the frame's world); if something needed
    is not exposed, stop and report it as a hook for the public repository, whose defaults must
    keep the community edition unchanged.
-3. **One source for every zoom:** the cloud layer from orbit and in the system view, cloud
+3. **Evaluate on the GPU** (owner, 2026-12-06: the function is discrete and built on surface
+   gradients, so solve it in a shader):
+   - **Static fields** (latitude, elevation, its gradient, heat capacity, distance to sea and
+     moisture, upslope and rain shadow along the band's wind) are baked once per planet into a
+     float texture on the latitude-longitude grid (the weather map's 1024×512 or 512×256; say
+     which). Pointwise terms and the gradient (finite differences of the height texture) may be a
+     fragment pass; distance to sea and the rain shadow (a sum upwind along each row, the bands'
+     winds being zonal) may stay on the CPU, as they run once; use jump flooding only if the CPU
+     bake shows in the timings.
+   - **Climate state per frame** (temperature, rain likelihood, cloud, precipitation type, snow
+     lying, vegetation tone): one fragment pass into a small render texture from the static
+     texture, the year phase and the advected noise, each frame or every few frames; the ground,
+     cloud-layer, shadow and snow shaders only sample it. Its cost must not depend on the screen
+     size or the zoom.
+   - **Fine correction per pixel:** snow lines on ridges use the fine height,
+     `T_pixel = T_grid − Γ·(h_pixel − h_grid)`, so a coarse grid does not blur mountain snow.
+   - **CPU values** (rain and snow particles, sound, lightning near the camera) come from the same
+     formula evaluated on the CPU at that point; never read the texture back from the GPU.
+   - raylib only (render textures and fragment shaders on GL 3.3; no compute shaders), on the
+     render thread.
+4. **One source for every zoom:** the cloud layer from orbit and in the system view, cloud
    shadows, rain, storms, mist and snow on the ground all read this one function
    (`weather::conditions` on the CPU and the shaders agree).
-4. Everything from the match seed, the body and the terrain only: two HD clients in one match make
-   identical maps (checksums).
+5. Everything from the match seed, the body and the terrain only. The CPU-baked static fields are
+   identical between two HD clients (checksums); the GPU state may differ in the last bits
+   between graphics cards (presentation only), so compare it within a tolerance.
 
 ## Done when
 
@@ -70,8 +91,9 @@ whose outputs are temperature, rain likelihood, cloud, rain/snow/storm and groun
   latitude table); inland seasons swing harder and earlier than coastal ones; a mountain whitens
   before the plain beside it; a desert rains less than a coast at the same latitude.
 - `docs/climate-model.md`: the equations, every constant and its source, what was simplified.
-- **Bench** (orbit and ground, as HD-3b measured them) before and after, and the time and memory
-  to bake one planet.
+- **Bench** (orbit and ground, as HD-3b measured them) before and after, at two window sizes (the
+  frame time must no longer grow with the pixel count for the weather), the GPU time of the
+  per-frame climate pass, and the time and memory to bake one planet.
 - **Screenshots** (game window only; never the desktop): one planet from orbit in winter and in
   summer; a mountain range with snow while the plain is green; clouds raining over a coast while
   the desert beside it stays dry.
