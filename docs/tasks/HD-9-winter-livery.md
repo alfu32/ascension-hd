@@ -13,6 +13,10 @@ included; and whether snow lies depends on `level`, the surface's light
 (`smoothstep(0.3, 0.85, level)`), so a building in shade or on the night side carries less snow
 than the same building in the sun.
 
+The standard game gets the patches and the lights too (owner, 2026-12-06; public task 222, which
+also exposes where the strings are). Until the HD pin reaches that release, HD-9 places the
+strings itself with the same rule; afterwards it reads the public data and only draws the glow.
+
 A small fix ahead of the larger work (the public climate model, public task 222, then HD-8 as
 the premium layer); the same rules go into public task 222.
 
