@@ -593,6 +593,7 @@ mod tests {
             since_fired: None,
             since_hit: None,
             camera: true,
+            pilot: false,
         }
     }
 
