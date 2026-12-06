@@ -46,6 +46,19 @@ whose outputs are temperature, rain likelihood, cloud, rain/snow/storm and groun
    - **Ground cover:** snow lying where T (lagged a little, so snow builds and melts) is below
      freezing; vegetation tone from T and rain (Köppen-like: desert, steppe, forest, tundra),
      browning in a dry season.
+   - **Neighbours (owner, 2026-12-06: "the function is an integral, it depends on neighbouring
+     points"):** with real geography the model is a PDE, not the uniform-planet closed form:
+     heat diffuses (`C ∂T/∂t = Q·S(x,τ)(1−α) − (A + B·T) + ∇·(D∇T)`), moisture is carried along
+     the band winds, snow integrates snowfall minus melt over time. The forcing is periodic and
+     the equations linear, so solve them **once per planet in the frequency domain**: annual mean
+     and first harmonic (second if the derivation shows it matters), each a steady elliptic
+     equation on the grid (`B·T̄ − ∇·(D∇T̄) = S̄`, `(B + iωC(x))·T̂₁ − ∇·(D∇T̂₁) = Ŝ₁`), by
+     Jacobi or multigrid iterations (GPU ping-pong render textures or CPU; report the iterations
+     and the time to converge). Moisture: the same, as a sweep along each row (zonal winds). Snow:
+     integrate one year per texel at bake (about 64 steps) and store the day it settles and the
+     day it is gone. No snow–albedo feedback (it would make the system non-linear). After the
+     bake every per-frame value is pointwise: `T = T̄ + |T̂₁|·cos(2πτ − arg T̂₁)`.
+     The closed form above must be what the solve gives on a uniform planet (a test).
    Keep the owner's HD-3b amounts: rain about a tenth of the time in the middle latitudes, storms
    rare, lightning about 3 a minute in a full storm.
 2. **Bake once per planet** (as the weather map is made today: a few rows a frame, never holding
@@ -58,7 +71,8 @@ whose outputs are temperature, rain likelihood, cloud, rain/snow/storm and groun
    keep the community edition unchanged.
 3. **Evaluate on the GPU** (owner, 2026-12-06: the function is discrete and built on surface
    gradients, so solve it in a shader):
-   - **Static fields** (latitude, elevation, its gradient, heat capacity, distance to sea and
+   - **Static fields** (the solved means and harmonics of each field, the snow days, latitude,
+     elevation, its gradient, heat capacity, distance to sea and
      moisture, upslope and rain shadow along the band's wind) are baked once per planet into a
      float texture on the latitude-longitude grid (the weather map's 1024×512 or 512×256; say
      which). Pointwise terms and the gradient (finite differences of the height texture) may be a
