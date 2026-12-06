@@ -70,3 +70,26 @@ Added to Done when:
   showing the same snow.
 - Lightning strikes per minute in a storm, before and after.
 - Weather frequency before and after: the share of game time with rain and with mist.
+
+## Results (2026-12-06)
+
+Measured with `weather::conditions` against the weather map, seed 1, a whole 12-day year, sun
+cycling (share of game time; rain, snow, sand, storm, mist counted above 0.3, cloud above 0.5).
+
+| Place | Cloud | Rain | Snow | Storm | Mist |
+| --- | --- | --- | --- | --- | --- |
+| Tropics 5 deg, before | 0.62 | 0.46 | 0 | 0.34 | 0.49 |
+| Tropics 5 deg, after | 0.29 | 0.16 | 0 | 0.04 | 0.14 |
+| Temperate 45 deg land, before | 0.52 | 0.34 | 0.05 | 0.24 | 0.30 |
+| Temperate 45 deg land, after | 0.19 | 0.03 | 0.03 | 0 | 0.03 |
+| Temperate 45 deg sea, after | 0.19 | 0.03 | 0.03 | 0 | 0.13 |
+| High 62 deg, before | 0.50 | 0.13 | 0.20 | 0.09 | 0.16 |
+| High 62 deg, after | 0.20 | 0.02 | 0.05 | 0 | 0.03 |
+
+Sandstorms in the dry belt: 0.34 before, 0.12 after. Lightning in a full storm: 42 strikes a
+minute before, 3 after (test `lightning_strikes_now_and_then_in_a_storm`).
+
+Snow at three zooms: `docs/img/HD-3b-snow-three-zooms.png` (rows: HD winter, HD summer,
+community; columns: 15, 60 and 500 tiles). HD-3 drew one snow amount, taken at the camera's
+target, over the whole view, and showed a white "clouds from above" layer only at mid zoom; both
+are gone. Community 0.181.0 draws its ice the same at every zoom.
