@@ -20,6 +20,17 @@ scientific publications and simply use them or derive a simplified version for o
 
 ## Change
 
+**Rule (owner, 2026-12-06):** the weather and ground cover of a planet are a pure function of
+(planet, tick). Nothing is stepped through time and no state is carried between frames: when the
+camera reaches a planet, the function is evaluated at the current tick and the planet is already in
+its right state, as if it had been running all along. Planets not in view cost nothing; the
+per-frame climate pass runs only for the planet in view. The only one-time cost is the bake (seed
+and terrain only), started in the background at match start or on entering a star system, before
+the planet is first seen; a dropped bake is rebuilt identically. The moving weather is the noise
+read at the place moved back by its band's wind times the elapsed time, wrapped over the year.
+A test: zooming in at tick t, or evaluating at t after watching from t0, gives the same picture.
+
+
 Replace HD-3b's separate rules (snow line by latitude, cloud coverage table, schedule) with one
 model: a function of the place's fixed parameters and the phase of the year, periodic in the year,
 whose outputs are temperature, rain likelihood, cloud, rain/snow/storm and ground cover.
