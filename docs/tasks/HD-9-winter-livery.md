@@ -55,4 +55,34 @@ the premium layer); the same rules go into public task 222.
   its strings of lights (a short clip or two frames showing the flicker).
 - **Bench:** frame time with and without the lights over a large winter city.
 
-Pin: public 0.185.0.
+## Since public 0.189.0 (orchestrator, 2026-12-07)
+
+Public task 222 shipped in 0.189.0: the standard game now has the climate model (crate
+`rom-climate`), seasonal snow by latitude, height and season (never by light), a few snow patches
+on roofs (at most about a third, never on player colours), a light dusting on units, and winter
+lights on about a quarter of buildings. It exposes them to editions: `FrameContext::climate`
+(`ClimateFrame`: the bake, year, tick, the GL ids of the climate fields and state textures, the
+settings), the hooks `climate_baked`, `cloud_layer` and `winter_lights(world, &[WinterLight],
+frame) -> bool`, and the replaceable programs `climate`, `clouds`, `winter_lights`
+(`app/docs/hd-seams.md` and `app/docs/climate-model.md` in the public repository).
+
+So HD-9 becomes:
+
+1. Move the pin to public **0.189.0** (all `tag = ` lines in `Cargo.toml`, then `cargo update`)
+   and fix whatever the newer public API needs (keep the HD behaviour otherwise).
+2. HD's own snow (`hdWeather` in `assets/shaders/weather.glsl`) must agree with the standard
+   game's: read snow cover and season from the public climate state (the state textures in
+   `ClimateFrame`, or `climate()`/`sky()` on the CPU), never from the light; on buildings and
+   units keep the public rules (patches up to about a third on roofs, units dusted, player
+   colours never covered). Where HD and the standard game would both draw snow, draw it once.
+   No hemisphere may differ from the standard game's season.
+3. Winter lights: use the `winter_lights` hook (the public game places the strings; HD draws
+   them) with HD-2's bloom and a richer flicker; `ASCENSION_HD_LIGHTS=off` hands them back to
+   the standard drawing; never re-derive which buildings carry them.
+4. `ASCENSION_HD_SEASON` maps onto the public `ClimateSettings::fixed_season` (one source of
+   truth for the season).
+
+Items 1–5 of "Change" above stand as the target look; the screenshots and bench in "Done when"
+stand, plus one standard-game screenshot of the same place for comparison.
+
+Pin: public 0.189.0.
