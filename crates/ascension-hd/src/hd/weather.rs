@@ -58,6 +58,16 @@ pub fn season_from_setting(value: Option<&str>) -> Option<f32> {
     }
 }
 
+/// The value of the public game's `ROM_SEASON` that `ASCENSION_HD_SEASON` stands for, or `None`
+/// when it asks for none or `ROM_SEASON` is set already. The season has one source of truth, the
+/// public `ClimateSettings::fixed_season`; the HD program only sets its environment variable.
+pub fn public_season_variable(setting: Option<&str>, public: Option<&str>) -> Option<String> {
+    if public.is_some() {
+        return None;
+    }
+    season_from_setting(setting).map(|year| year.to_string())
+}
+
 /// How much weather is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
@@ -980,6 +990,13 @@ mod tests {
         assert_eq!(season_from_setting(Some("Winter")), Some(0.75));
         assert_eq!(season_from_setting(Some("1.25")), Some(0.25));
         assert_eq!(season_from_setting(Some("monsoon")), None);
+        assert_eq!(
+            public_season_variable(Some("winter"), None).as_deref(),
+            Some("0.75")
+        );
+        assert_eq!(public_season_variable(Some("winter"), Some("0.1")), None);
+        assert_eq!(public_season_variable(Some("monsoon"), None), None);
+        assert_eq!(public_season_variable(None, None), None);
     }
 
     #[test]

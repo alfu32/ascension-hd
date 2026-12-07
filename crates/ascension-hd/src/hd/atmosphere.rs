@@ -6,8 +6,9 @@
 //!   hook): per-pixel distance fog and mist in the low ground, coloured by the sky and the sun;
 //!   the shadows of the planet's cloud layer drifting over everything (its weather map, bound
 //!   through the `samplers` hook, HD-3b); wet ground with a sheen, puddles and rings where drops
-//!   strike; snow lying by the season on what faces up, the same at every zoom; lightning
-//!   lighting the world (`assets/shaders/weather.glsl`). The values reach the programs
+//!   strike; lightning
+//!   lighting the world (`assets/shaders/weather.glsl`). Snow lying is not drawn here: the
+//!   game's own programs draw it from the public climate (HD-9), once. The values reach the programs
 //!   through one uniform block ([`super::block`]), filled before the world of a planet is drawn
 //!   and cleared after the frame, so every other picture is the community's.
 //! - **After the world** (the `atmosphere` hook): a veil over the sky, grey under cloud, hazy in
@@ -16,7 +17,7 @@
 //!
 //! Units and buildings in view stay readable: fog is capped at playing distance, more so on them.
 //! `ASCENSION_HD_WEATHER=off` turns all of it off; `light` turns it down and drops the fine
-//! detail (puddles, rings, patches of snow) and an octave of cloud, for small graphics cards
+//! detail (puddles, rings) and an octave of cloud, for small graphics cards
 //! ([`super::weather::WEATHER_SETTING`]).
 
 use rom_app::rom_render::raylib::prelude::{RaylibHandle, RaylibThread};
@@ -41,10 +42,7 @@ pub const MAP_SAMPLER: &str = "hdCloudMap";
 /// weather map's sampler and lookups too.
 pub fn glsl_prelude(map: bool) -> String {
     let mut out = format!(
-        "const float HD_SNOW_SUMMER = {:.1};\nconst float HD_SNOW_SWING = {:.1};\n\
-         const float HD_CLOUD_EDGE = {:.3};\nconst float HD_CLOUD_BODY = {:.3};\n",
-        weather::SNOW_LINE_SUMMER,
-        weather::SNOW_LINE_SWING,
+        "const float HD_CLOUD_EDGE = {:.3};\nconst float HD_CLOUD_BODY = {:.3};\n",
         cloudmap::EDGE,
         cloudmap::BODY,
     );
@@ -91,8 +89,6 @@ pub struct Weather {
     show: Option<Show>,
     /// The programs read the weather map (the cloud layer is on, HD-3b).
     map: bool,
-    /// The season shown instead of the game's ([`weather::SEASON_SETTING`]).
-    season: Option<f32>,
     block: Option<UniformBlock>,
     /// What the frame's weather is, from the stage before the world to the one after it.
     view: Option<View>,
@@ -107,7 +103,6 @@ impl Default for Weather {
             level: Level::Full,
             show: None,
             map: false,
-            season: None,
             block: None,
             view: None,
             mesh: Mesh::default(),
@@ -144,9 +139,6 @@ impl Weather {
             level: if block.is_some() { level } else { Level::Off },
             show,
             map,
-            season: weather::season_from_setting(
-                std::env::var(weather::SEASON_SETTING).ok().as_deref(),
-            ),
             block,
             ..Weather::default()
         }
@@ -173,21 +165,6 @@ impl Weather {
         let seed = schedule_seed(frame.seed);
         match stage {
             Atmosphere::BeforeWorld => {
-                let shown;
-                let frame = match self.season {
-                    Some(year) => {
-                        let mut f = frame.clone();
-                        f.season.year = year;
-                        f.season.local = if f.season.southern {
-                            (year + 0.5).fract()
-                        } else {
-                            year
-                        };
-                        shown = f;
-                        &shown
-                    }
-                    None => frame,
-                };
                 let sky = clouds.sky(frame);
                 self.view = View::of(frame, self.level, self.show, seed, sky.as_ref());
                 let storm = self.view.as_ref().map_or(0.0, |v| v.now.storm);
@@ -378,14 +355,34 @@ impl View {
         };
         let up = normalize(frame.target);
         let sun_height = dot(up, normalize(frame.toward_sun));
+        // One season for the whole program: the public climate's (which holds the settings'
+        // fixed season), so snow and weather agree with the standard game in each hemisphere.
+        let (year, local) = match &frame.climate {
+            Some(c) => (
+                c.year,
+                if frame.season.southern {
+                    (c.year + 0.5).fract()
+                } else {
+                    c.year
+                },
+            ),
+            None => (frame.season.year, frame.season.local),
+        };
         let place = Place {
             dir: up,
             land,
             height: ground,
-            winter: weather::winter(frame.season.local),
+            winter: match &frame.climate {
+                Some(c) => c.baked.winter(up, year),
+                None => weather::winter(local),
+            },
         };
         let mut now =
             weather::conditions_or(show, seed, frame.render_tick, &place, sun_height, sky);
+        if let (Some(c), None) = (&frame.climate, show) {
+            // The snow lying is the public climate's, never the light's.
+            now.snow_cover = c.baked.climate(up, Some(ground), year).snow_lying;
+        }
         let amount = level.amount();
         for v in [
             &mut now.rain,
@@ -416,7 +413,7 @@ impl View {
             match_seconds: (frame.render_tick / weather::TICKS_PER_SECOND) as f32,
             radius,
             wind: ground_wind(&frame.wind, up),
-            year: frame.season.year,
+            year,
         };
         view.fog = view.fog_colour();
         Some(view)
@@ -520,10 +517,11 @@ impl View {
                 c.sand,
                 LOWLAND,
             ],
+            // Snow lies by the standard game's climate in its own programs; none is laid here.
             season: [
                 weather::winter(self.year),
                 weather::winter(self.year + 0.5),
-                1.0,
+                0.0,
                 0.0,
             ],
             layer: [1.0, 0.0, 0.0, 0.0],
@@ -658,7 +656,7 @@ void main() {
         assert!(mapped.contains("uniform sampler2D hdCloudMap;"));
         assert!(mapped.contains("#define HD_CLOUD_MAP 1"));
         assert!(mapped.contains("vec2 hdCloudUv("));
-        let constants = mapped.find("const float HD_SNOW_SUMMER = 70.0;").unwrap();
+        let constants = mapped.find("const float HD_CLOUD_EDGE").unwrap();
         assert!(constants < mapped.find("uniform HdWeather").unwrap());
         assert!(constants < mapped.find("#ifdef HD_CLOUD_MAP").unwrap());
     }
@@ -671,7 +669,10 @@ void main() {
         let block = view.block(1);
         assert_eq!(block.season[0], 1.0, "midwinter in the north");
         assert!(block.season[1].abs() < 1e-6, "midsummer in the south");
-        assert_eq!(block.season[2], 1.0, "snow lies");
+        assert_eq!(
+            block.season[2], 0.0,
+            "the standard game's programs lay the snow"
+        );
         assert_eq!(block.ground[1], 0.0);
         assert_eq!(block.cloud[0], 0.0, "no noise clouds: the map's only");
         assert_eq!(block.drift[3], 0.0);
@@ -720,6 +721,94 @@ void main() {
             wind: Wind::at(42, tick),
             ..FrameContext::default()
         }
+    }
+
+    /// A planet frame looking at `lat` degrees, with the public climate of a uniform planet at
+    /// the share `year` of its year and the light toward `sun`.
+    fn climate_frame(lat: f32, year: f32, sun: [f32; 3]) -> FrameContext {
+        use rom_app::rom_render::rom_climate::{self, Geography};
+        use rom_app::rom_render::{ClimateFrame, ClimateSettings};
+        let baked = std::sync::Arc::new(rom_climate::bake(
+            &Geography::uniform(128, 64, 1.0, 100.0),
+            7,
+            0,
+        ));
+        let (s, c) = lat.to_radians().sin_cos();
+        let mut frame = planet_frame(10.0);
+        frame.target = [100.0 * c, 100.0 * s, 0.0];
+        frame.toward_sun = sun;
+        frame.season.southern = lat < 0.0;
+        frame.climate = Some(ClimateFrame {
+            body: 0,
+            baked,
+            from_surface: true,
+            year,
+            tick: 10.0,
+            year_ticks: 72_000.0,
+            fields: [0; 3],
+            state: [0; 2],
+            cloud_radius: 110.0,
+            settings: ClimateSettings::default(),
+        });
+        frame
+    }
+
+    #[test]
+    fn the_snow_lying_is_the_climates_and_never_the_lights() {
+        let high = |sun| {
+            let frame = climate_frame(62.0, 0.75, sun);
+            View::of(&frame, Level::Full, None, 1, None).unwrap()
+        };
+        let noon = high([0.0, 1.0, 0.0]);
+        let night = high([0.0, -1.0, 0.0]);
+        assert!(
+            noon.now.snow_cover > 0.5,
+            "snow lies at 62 degrees in winter"
+        );
+        assert_eq!(
+            noon.now.snow_cover, night.now.snow_cover,
+            "by day and by night"
+        );
+        // The same place in summer is bare, and the shader lays none of its own.
+        let summer = View::of(
+            &climate_frame(62.0, 0.25, [0.0, 1.0, 0.0]),
+            Level::Full,
+            None,
+            1,
+            None,
+        )
+        .unwrap();
+        assert!(summer.now.snow_cover < 0.1);
+        assert_eq!(noon.block(1).season[2], 0.0);
+        assert!(!WEATHER_GLSL.contains("hdSnowLying"));
+    }
+
+    #[test]
+    fn the_season_is_the_climates_in_each_hemisphere() {
+        let year = 0.75;
+        let north = View::of(
+            &climate_frame(55.0, year, [0.0, 1.0, 0.0]),
+            Level::Full,
+            None,
+            1,
+            None,
+        )
+        .unwrap();
+        let south = View::of(
+            &climate_frame(-55.0, year, [0.0, 1.0, 0.0]),
+            Level::Full,
+            None,
+            1,
+            None,
+        )
+        .unwrap();
+        assert_eq!(north.year, year);
+        assert_eq!(south.year, year, "the northern share of the year in both");
+        assert!(north.now.snow_cover > 0.5, "winter in the north");
+        assert!(
+            south.now.snow_cover < 0.1,
+            "summer in the south at the same moment"
+        );
     }
 
     #[test]

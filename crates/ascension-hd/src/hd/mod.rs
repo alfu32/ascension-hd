@@ -16,6 +16,7 @@
 //! | [`models`] | `model` and `shader`: meshes, materials and the ground | HD-4 |
 //! | [`bake`], [`figure`], [`detail`], [`shapes`] | the HD geometry of the replaced models | HD-4 |
 //! | [`direct`] | `shots` and `post_process`: view model, flash, recoil, shake, blur, engine cue | HD-6 |
+//! | [`lights`] | `winter_lights`: the winter lights, glowing through the bloom | HD-9 |
 //! | [`viewmodel`] | the weapons and the cockpit of direct control | HD-6 |
 //!
 //! Shader replacements (`shader`) are chained: each module sees the sources as the modules
@@ -30,6 +31,7 @@ pub mod detail;
 pub mod direct;
 pub mod figure;
 pub mod glow;
+pub mod lights;
 pub mod models;
 pub mod post;
 pub mod precip;
@@ -41,7 +43,7 @@ pub mod weather;
 use rom_app::rom_render::raylib::prelude::{RaylibHandle, RaylibThread, RenderTexture2D};
 use rom_app::rom_render::{
     Atmosphere, BodyInView, FrameContext, ModelLook, ModelOverride, ProjectileGeometry,
-    RenderExtension, SamplerTexture, ShaderSource, Shots, WorldPass,
+    RenderExtension, SamplerTexture, ShaderSource, Shots, WinterLight, WorldPass,
 };
 
 /// The HD look, made once on the render thread; it owns every GPU object of its modules.
@@ -52,6 +54,7 @@ pub struct HdLook {
     post: post::Post,
     models: models::Models,
     direct: direct::Direct,
+    lights: lights::Lights,
 }
 
 impl HdLook {
@@ -65,6 +68,7 @@ impl HdLook {
             post: post::Post::load(rl, thread),
             models: models::Models::load(rl, thread),
             direct: direct::Direct::load(rl, thread),
+            lights: lights::Lights::load(),
         }
     }
 }
@@ -119,6 +123,15 @@ impl RenderExtension for HdLook {
         frame: &FrameContext,
     ) {
         self.clouds.body(world, body, frame);
+    }
+
+    fn winter_lights(
+        &mut self,
+        world: &mut WorldPass<'_, '_, '_>,
+        lights: &[WinterLight],
+        frame: &FrameContext,
+    ) -> bool {
+        self.lights.draw(world, lights, frame)
     }
 
     fn post_process(
@@ -186,6 +199,7 @@ mod tests {
             post: post::Post::default(),
             models: models::Models::default(),
             direct: direct::Direct::default(),
+            lights: lights::Lights::default(),
         }
     }
 

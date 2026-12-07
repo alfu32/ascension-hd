@@ -22,7 +22,7 @@ pub struct Block {
     pub caps: [f32; 4],
     /// Colour of the haze toward the sun.
     pub sun_glow: [f32; 4],
-    /// Wet ground, 0 (snow lying is [`Block::season`]'s), rain falling, seconds.
+    /// Wet ground, 0, rain falling, seconds.
     pub ground: [f32; 4],
     /// Cloud cover, shadow strength, noise scale per tile, cloud height.
     pub cloud: [f32; 4],
@@ -32,8 +32,8 @@ pub struct Block {
     pub flash: [f32; 4],
     /// Saturation, brightness, warmth, top of the lowland where mist lies.
     pub grade: [f32; 4],
-    /// How deep in winter the north (+y) and the south are, 1 to lay snow by the season, 0
-    /// (HD-3b).
+    /// How deep in winter the north (+y) and the south are, then 0 and 0 (the game's programs
+    /// lay the snow, HD-9).
     pub season: [f32; 4],
     /// The cloud layer's turn (cosine, sine), how far its map has faded in, 1 to read the map
     /// (HD-3b).
