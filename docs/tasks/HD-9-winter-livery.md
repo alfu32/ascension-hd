@@ -86,3 +86,14 @@ Items 1–5 of "Change" above stand as the target look; the screenshots and benc
 stand, plus one standard-game screenshot of the same place for comparison.
 
 Pin: public 0.189.0.
+
+## Result (implementer, 2026-12-07)
+
+- Pin on public 0.189.0; no API change was needed. HD no longer lays snow: the game's own programs
+  draw it from the climate, and HD takes the season, the winter depth and the snow cover from
+  `FrameContext::climate`. `ASCENSION_HD_SEASON` sets `ROM_SEASON` (the public `fixed_season`).
+- Winter lights: `winter_lights` hook, `hd/lights.rs`; `ASCENSION_HD_LIGHTS=off` hands them back.
+- Pictures `docs/img/HD-9-*.png`, scripts `docs/tasks/HD-9-*-script.txt`.
+- Not verified: `--sun midnight` shows no roof patches in either edition (the public game's own
+  behaviour, to look into in the public repository); `ROM_STILL_CLOCK` keeps the climate state
+  from drawing (no snow); use the real sun orbit for night pictures.

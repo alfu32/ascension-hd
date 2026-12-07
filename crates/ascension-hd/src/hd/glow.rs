@@ -105,6 +105,18 @@ impl Mesh {
         self.fan(layer, at, right, up, radius, centre, None);
     }
 
+    /// A soft disc as [`Mesh::disc`] but of six triangles, for the many small points of the
+    /// winter lights (a few pixels across, where more sides do not show).
+    pub fn point(&mut self, at: [f32; 3], radius: f32, centre: [u8; 4]) {
+        if radius <= 0.0 || centre[3] == 0 {
+            return;
+        }
+        let view = sub(at, self.eye);
+        let right = across(view, self.up);
+        let up = normalize(cross(right, view));
+        self.fan_sides(Layer::Add, at, right, up, radius, centre, None, 6);
+    }
+
     /// A ragged disc of `radius` tiles lying on the ground at `at` with normal `normal`:
     /// `centre` in the middle, fading at a rim that varies with `seed`.
     pub fn ground_disc(
@@ -136,11 +148,26 @@ impl Mesh {
         centre: [u8; 4],
         ragged: Option<u32>,
     ) {
-        const SIDES: u32 = 10;
+        self.fan_sides(layer, at, u, v, radius, centre, ragged, 10);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fan_sides(
+        &mut self,
+        layer: Layer,
+        at: [f32; 3],
+        u: [f32; 3],
+        v: [f32; 3],
+        radius: f32,
+        centre: [u8; 4],
+        ragged: Option<u32>,
+        sides: u32,
+    ) {
+        let sides = sides.max(3);
         let rim_colour = [centre[0], centre[1], centre[2], 0];
         let rim = |k: u32| -> [f32; 3] {
-            let k = k % SIDES;
-            let a = k as f32 / SIDES as f32 * std::f32::consts::TAU;
+            let k = k % sides;
+            let a = k as f32 / sides as f32 * std::f32::consts::TAU;
             let r = match ragged {
                 Some(seed) => radius * (0.7 + 0.5 * noise(seed, k)),
                 None => radius,
@@ -148,7 +175,7 @@ impl Mesh {
             add(at, add(scale(u, a.cos() * r), scale(v, a.sin() * r)))
         };
         let out = self.list(layer);
-        for k in 0..SIDES {
+        for k in 0..sides {
             push_tri(
                 out,
                 [at, rim(k), rim(k + 1)],

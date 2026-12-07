@@ -1,0 +1,20 @@
+# HD-9: units of two allied players in snow beside a winter town 48 tiles south of player one's city.
+0 grant-age age.industrial
+0 team 2 1
+0 place 1 bld.city @0,48
+0 place 1 bld.temple @9,48
+0 place 1 bld.market @-9,48
+0 place 1 unit.rifleman @-4,43
+0 place 1 unit.rifleman @-2,43
+0 place 1 unit.rifleman @0,43
+0 place 1 unit.dragoon @3,43
+0 place 2 unit.rifleman @-4,40
+0 place 2 unit.rifleman @-2,40
+0 place 2 unit.rifleman @0,40
+0 place 2 unit.dragoon @3,40
+1 speed 100
+10 click city2
+12 cam focus
+14 escape
+15 escape
+20 cam wheel 5 640,400

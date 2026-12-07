@@ -1,7 +1,7 @@
 // Copyright (c) 2026 alfu32. All rights reserved. See LICENSE in the repository root.
 // Weather and fog in the game's own programs (HD-3): terrain, sea, features, models, grass and
 // stains. Inserted before the game's `main`, after the constants the HD program writes
-// (`HD_SNOW_SUMMER`, `HD_SNOW_SWING`, and with the map `HD_CLOUD_MAP` and `clouds.glsl`); the
+// (with the map `HD_CLOUD_MAP` and `clouds.glsl`); the
 // program's `main` becomes `hdMain`, and a new `main` runs it, then passes the colour through
 // `hdWeather`.
 //
@@ -18,13 +18,13 @@
 //
 // HD-3b: with `HD_CLOUD_MAP` defined (and `clouds.glsl` before this text), the clouds' shadows,
 // and the mist's banks, come from the planet's weather map (`hdCloudMap`, bound through the
-// game's `samplers` hook) instead of the noise; snow lies by the season and the latitude of each
-// pixel (`hdSnowLying`), the same at every zoom.
+// game's `samplers` hook) instead of the noise. Snow lying is not drawn here (HD-9): the game's own programs draw it
+// from the public climate, by latitude, height and season, never by light.
 layout(std140) uniform HdWeather {
     vec4 hdData[13];  // the values named below, in order
     uvec4 hdSeed;     // x: seed of the cloud noise; y: octaves of the clouds;
                       // z: 1 to apply the weather, + 2 for the fine detail (puddles, rings,
-                      // patches of snow); w: 0, the base of the index
+                      // ); w: 0, the base of the index
 };
 vec4 hdValue(uint i) {
     return hdData[hdSeed.w + i];
@@ -41,7 +41,7 @@ vec4 hdValue(uint i) {
 #define hdCaps hdValue(3u)
 // rgb: colour of the haze toward the sun
 #define hdSunGlow hdValue(4u)
-// x: wet ground; y: 0 (snow lying is `hdSeason`'s, HD-3b); z: rain falling (rings); w: seconds
+// x: wet ground; y: 0; z: rain falling (rings); w: seconds
 #define hdGround hdValue(5u)
 // x: cover; y: shadow strength; z: noise scale per tile; w: cloud height
 #define hdCloud hdValue(6u)
@@ -51,7 +51,8 @@ vec4 hdValue(uint i) {
 #define hdFlash hdValue(8u)
 // x: saturation; y: brightness; z: warmth (sand); w: top of the lowland
 #define hdGrade hdValue(9u)
-// x: how deep in winter the north (+y) is, 0 to 1; y: the south; z: 1 to lay snow; w: 0
+// x: how deep in winter the north (+y) is, 0 to 1; y: the south; z, w: 0 (snow lying is the
+// game's own, from the public climate: HD-9)
 #define hdSeason hdValue(10u)
 // xy: the cloud layer's turn (cosine, sine); z: how far its map has faded in; w: 1 to read the
 // map (`hdCloudMap`)
@@ -126,20 +127,6 @@ float hdRings(vec3 w, float t) {
     return ring * (1.0 - phase);
 }
 
-// How much snow lies at `w` (up `up`) by the season: past the season's snow line (the same line
-// as `weather::snow_line`), its edge broken by noise, and on high ground.
-float hdSnowLying(vec3 w, vec3 up) {
-    if (hdSeason.z <= 0.0) return 0.0;
-    float lat = degrees(asin(min(abs(up.y), 1.0)));
-    float line = HD_SNOW_SUMMER - HD_SNOW_SWING * (up.y >= 0.0 ? hdSeason.x : hdSeason.y);
-    float high = length(w) - hdFogShape.w;
-    if (lat < line - 12.0 && high < 2.4) return 0.0;
-    float n = 0.65 * hdNoise(w * 0.035) + 0.35 * hdNoise(w * 0.13 + vec3(13.0, 7.0, 3.0));
-    float byLat = smoothstep(-3.0, 3.0, lat - line + (n - 0.5) * 18.0);
-    float byHeight = smoothstep(3.0, 4.5, high + (n - 0.5) * 1.2);
-    return max(byLat, byHeight) * hdSeason.z;
-}
-
 bool hdOn() {
     return (hdSeed.z & 1u) != 0u && planet == 1;
 }
@@ -195,11 +182,10 @@ vec3 hdWeather(vec3 colour, vec3 w, vec3 n, int kind) {
     float shade = 1.0 - hdCloud.y * cloud * day * (1.0 - seen);
     colour *= shade;
 
-    // One noise for the puddles and the snow's patches (with the fine detail only).
+    // One noise for the puddles (with the fine detail only).
     float wet = hdGround.x;
-    float snow = hdSnowLying(w, up);
     bool detail = (hdSeed.z & 2u) != 0u;
-    float spot = detail && (wet > 0.0 || snow > 0.0) && kind != 1 ? hdNoise(w * 1.1 + vec3(31.0)) : 0.5;
+    float spot = detail && wet > 0.0 && kind != 1 ? hdNoise(w * 1.1 + vec3(31.0)) : 0.5;
 
     // Wet ground: darker, with a sheen and puddles that mirror the sky.
     if (wet > 0.0 && kind != 1) {
@@ -221,17 +207,6 @@ vec3 hdWeather(vec3 colour, vec3 w, vec3 n, int kind) {
     }
     if (detail && kind == 1 && hdGround.z > 0.0 && d < 2.0 * hdEye.w) {
         colour += vec3(0.22) * hdRings(w, hdGround.w) * hdGround.z * (0.4 + 0.6 * day);
-    }
-
-    // Snow lying on what faces up: patches first, then a cover.
-    if (snow > 0.0 && kind != 1 && kind != 5) {
-        float lies = smoothstep(0.3, 0.85, level) * 0.55 + (1.0 - spot) * 0.45;
-        float cover = smoothstep(1.0 - snow, 1.0 - snow + 0.25, lies) * (kind == 3 ? 0.8 : 0.92)
-                    * smoothstep(0.02, 0.2, length(w) - hdFogShape.w);  // none under the sea
-        if (cover > 0.0) {
-            vec3 white = vec3(0.80, 0.83, 0.88) * min(terrainLight(w, n), vec3(1.0)) * shade;
-            colour = mix(colour, white, cover);
-        }
     }
 
     // Lightning lights everything from above.
