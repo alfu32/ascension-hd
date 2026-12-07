@@ -12,7 +12,7 @@
 use rom_app::rom_render::raylib::prelude::RaylibDraw;
 use rom_app::rom_render::{FrameContext, WinterLight};
 
-use super::glow::{self, Layer, Mesh, normalize};
+use super::glow::{self, Mesh, normalize};
 use super::weather::smoothstep;
 
 /// The environment variable that turns the HD lights off (`off`, `0` or `false`): the game draws
@@ -66,28 +66,21 @@ impl Lights {
         for light in lights {
             let sun_height = glow::dot(normalize(light.position), sun);
             let level = brightness(light, sun_height, frame.time);
-            if level < 0.01 {
+            if level < 0.03 {
                 continue;
             }
             let away = glow::length(glow::sub(light.position, frame.eye));
             // A few pixels across at any distance, never a speck.
             let px = (away * pixel).max(0.012);
             let channel = |c: f32| (c.clamp(0.0, 1.0) * 255.0) as u8;
-            let tint = light.colour.map(channel);
-            let alpha = |a: f32| (a.clamp(0.0, 1.0) * 255.0) as u8;
-            self.mesh.disc(
-                Layer::Add,
+            // One soft point: a bright, nearly white middle in the light's colour fading to
+            // nothing at the rim. The bloom adds the halo.
+            let core = light.colour.map(|c| channel(0.2 + 0.8 * c));
+            let alpha = (1.5 * level).clamp(0.0, 1.0);
+            self.mesh.point(
                 light.position,
                 px * 5.5,
-                [tint[0], tint[1], tint[2], alpha(0.4 * level)],
-            );
-            // The core runs to white, past the bloom's threshold at night.
-            let core = light.colour.map(|c| channel(0.45 + 0.55 * c));
-            self.mesh.disc(
-                Layer::Add,
-                light.position,
-                px * 1.7,
-                [core[0], core[1], core[2], alpha(1.2 * level)],
+                [core[0], core[1], core[2], (alpha * 255.0) as u8],
             );
         }
     }
@@ -154,6 +147,28 @@ mod tests {
             assert_eq!(brightness(&mild, -0.5, t), 0.0);
             assert!(brightness(&deep, -0.5, t) >= 0.0);
         }
+    }
+
+    #[test]
+    fn a_light_is_one_small_soft_point_and_dark_ones_are_skipped() {
+        let lights: Vec<WinterLight> = (0..200).map(|k| light(k as f32 / 200.0, 1.0)).collect();
+        let at = |sun: [f32; 3]| {
+            let frame = FrameContext {
+                eye: [0.0, 60.0, 0.0],
+                toward_sun: sun,
+                fovy: 45.0,
+                size: (1280, 800),
+                time: 3.0,
+                ..FrameContext::default()
+            };
+            let mut l = Lights::default();
+            l.build(&lights, &frame);
+            l.vertices()
+        };
+        let night = at([0.0, -1.0, 0.0]);
+        let day = at([0.0, 1.0, 0.0]);
+        assert!(night > 0 && night <= 200 * 18, "six triangles at most each");
+        assert!(day < night, "fewer by day: {day} against {night}");
     }
 
     #[test]
