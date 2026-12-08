@@ -747,6 +747,7 @@ void main() {
             year_ticks: 72_000.0,
             fields: [0; 3],
             state: [0; 2],
+            leaf: 0,
             cloud_radius: 110.0,
             settings: ClimateSettings::default(),
         });
