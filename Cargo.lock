@@ -167,7 +167,7 @@ dependencies = [
 
 [[package]]
 name = "ascension-hd"
-version = "0.199.0-hd.1"
+version = "0.199.1-hd.1"
 dependencies = [
  "rom-app",
  "rom-match",
@@ -2407,7 +2407,7 @@ dependencies = [
 [[package]]
 name = "gpui-component"
 version = "0.5.1"
-source = "git+https://github.com/alfu32/ascension?tag=0.199.0#b8162e27afe47121cfbe99e83a3b6ecd34475ea4"
+source = "git+https://github.com/alfu32/ascension?tag=0.199.1#2f8e46d77f2cbfcf3733e867a8394c0c110fd09f"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -5149,8 +5149,8 @@ dependencies = [
 
 [[package]]
 name = "rom-ai"
-version = "0.199.0"
-source = "git+https://github.com/alfu32/ascension?tag=0.199.0#b8162e27afe47121cfbe99e83a3b6ecd34475ea4"
+version = "0.199.1"
+source = "git+https://github.com/alfu32/ascension?tag=0.199.1#2f8e46d77f2cbfcf3733e867a8394c0c110fd09f"
 dependencies = [
  "rom-geo",
  "rom-rules",
@@ -5160,8 +5160,8 @@ dependencies = [
 
 [[package]]
 name = "rom-app"
-version = "0.199.0"
-source = "git+https://github.com/alfu32/ascension?tag=0.199.0#b8162e27afe47121cfbe99e83a3b6ecd34475ea4"
+version = "0.199.1"
+source = "git+https://github.com/alfu32/ascension?tag=0.199.1#2f8e46d77f2cbfcf3733e867a8394c0c110fd09f"
 dependencies = [
  "gpui",
  "gpui-component",
@@ -5184,8 +5184,8 @@ dependencies = [
 
 [[package]]
 name = "rom-audio"
-version = "0.199.0"
-source = "git+https://github.com/alfu32/ascension?tag=0.199.0#b8162e27afe47121cfbe99e83a3b6ecd34475ea4"
+version = "0.199.1"
+source = "git+https://github.com/alfu32/ascension?tag=0.199.1#2f8e46d77f2cbfcf3733e867a8394c0c110fd09f"
 dependencies = [
  "cpal",
  "lewton",
@@ -5194,23 +5194,23 @@ dependencies = [
 
 [[package]]
 name = "rom-climate"
-version = "0.199.0"
-source = "git+https://github.com/alfu32/ascension?tag=0.199.0#b8162e27afe47121cfbe99e83a3b6ecd34475ea4"
+version = "0.199.1"
+source = "git+https://github.com/alfu32/ascension?tag=0.199.1#2f8e46d77f2cbfcf3733e867a8394c0c110fd09f"
 
 [[package]]
 name = "rom-geo"
-version = "0.199.0"
-source = "git+https://github.com/alfu32/ascension?tag=0.199.0#b8162e27afe47121cfbe99e83a3b6ecd34475ea4"
+version = "0.199.1"
+source = "git+https://github.com/alfu32/ascension?tag=0.199.1#2f8e46d77f2cbfcf3733e867a8394c0c110fd09f"
 
 [[package]]
 name = "rom-kit"
-version = "0.199.0"
-source = "git+https://github.com/alfu32/ascension?tag=0.199.0#b8162e27afe47121cfbe99e83a3b6ecd34475ea4"
+version = "0.199.1"
+source = "git+https://github.com/alfu32/ascension?tag=0.199.1#2f8e46d77f2cbfcf3733e867a8394c0c110fd09f"
 
 [[package]]
 name = "rom-mapgen"
-version = "0.199.0"
-source = "git+https://github.com/alfu32/ascension?tag=0.199.0#b8162e27afe47121cfbe99e83a3b6ecd34475ea4"
+version = "0.199.1"
+source = "git+https://github.com/alfu32/ascension?tag=0.199.1#2f8e46d77f2cbfcf3733e867a8394c0c110fd09f"
 dependencies = [
  "rom-geo",
  "rom-rules",
@@ -5220,8 +5220,8 @@ dependencies = [
 
 [[package]]
 name = "rom-match"
-version = "0.199.0"
-source = "git+https://github.com/alfu32/ascension?tag=0.199.0#b8162e27afe47121cfbe99e83a3b6ecd34475ea4"
+version = "0.199.1"
+source = "git+https://github.com/alfu32/ascension?tag=0.199.1#2f8e46d77f2cbfcf3733e867a8394c0c110fd09f"
 dependencies = [
  "rom-ai",
  "rom-mapgen",
@@ -5234,8 +5234,8 @@ dependencies = [
 
 [[package]]
 name = "rom-models"
-version = "0.199.0"
-source = "git+https://github.com/alfu32/ascension?tag=0.199.0#b8162e27afe47121cfbe99e83a3b6ecd34475ea4"
+version = "0.199.1"
+source = "git+https://github.com/alfu32/ascension?tag=0.199.1#2f8e46d77f2cbfcf3733e867a8394c0c110fd09f"
 dependencies = [
  "rom-kit",
  "rom-rules",
@@ -5246,8 +5246,8 @@ dependencies = [
 
 [[package]]
 name = "rom-net"
-version = "0.199.0"
-source = "git+https://github.com/alfu32/ascension?tag=0.199.0#b8162e27afe47121cfbe99e83a3b6ecd34475ea4"
+version = "0.199.1"
+source = "git+https://github.com/alfu32/ascension?tag=0.199.1#2f8e46d77f2cbfcf3733e867a8394c0c110fd09f"
 dependencies = [
  "getrandom 0.3.4",
  "httparse",
@@ -5269,8 +5269,8 @@ dependencies = [
 
 [[package]]
 name = "rom-render"
-version = "0.199.0"
-source = "git+https://github.com/alfu32/ascension?tag=0.199.0#b8162e27afe47121cfbe99e83a3b6ecd34475ea4"
+version = "0.199.1"
+source = "git+https://github.com/alfu32/ascension?tag=0.199.1#2f8e46d77f2cbfcf3733e867a8394c0c110fd09f"
 dependencies = [
  "fontdue",
  "image",
@@ -5283,8 +5283,8 @@ dependencies = [
 
 [[package]]
 name = "rom-rules"
-version = "0.199.0"
-source = "git+https://github.com/alfu32/ascension?tag=0.199.0#b8162e27afe47121cfbe99e83a3b6ecd34475ea4"
+version = "0.199.1"
+source = "git+https://github.com/alfu32/ascension?tag=0.199.1#2f8e46d77f2cbfcf3733e867a8394c0c110fd09f"
 dependencies = [
  "rusqlite",
  "thiserror 2.0.21",
@@ -5292,8 +5292,8 @@ dependencies = [
 
 [[package]]
 name = "rom-save"
-version = "0.199.0"
-source = "git+https://github.com/alfu32/ascension?tag=0.199.0#b8162e27afe47121cfbe99e83a3b6ecd34475ea4"
+version = "0.199.1"
+source = "git+https://github.com/alfu32/ascension?tag=0.199.1#2f8e46d77f2cbfcf3733e867a8394c0c110fd09f"
 dependencies = [
  "rom-rules",
  "rom-sim",
@@ -5303,8 +5303,8 @@ dependencies = [
 
 [[package]]
 name = "rom-sim"
-version = "0.199.0"
-source = "git+https://github.com/alfu32/ascension?tag=0.199.0#b8162e27afe47121cfbe99e83a3b6ecd34475ea4"
+version = "0.199.1"
+source = "git+https://github.com/alfu32/ascension?tag=0.199.1#2f8e46d77f2cbfcf3733e867a8394c0c110fd09f"
 dependencies = [
  "rom-geo",
  "rom-rules",
@@ -8084,7 +8084,7 @@ checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
 [[package]]
 name = "xattr"
 version = "0.2.3"
-source = "git+https://github.com/alfu32/ascension?tag=0.199.0#b8162e27afe47121cfbe99e83a3b6ecd34475ea4"
+source = "git+https://github.com/alfu32/ascension?tag=0.199.1#2f8e46d77f2cbfcf3733e867a8394c0c110fd09f"
 dependencies = [
  "libc",
 ]
