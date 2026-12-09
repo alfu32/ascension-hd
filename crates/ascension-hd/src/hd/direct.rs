@@ -594,6 +594,8 @@ mod tests {
             since_hit: None,
             camera: true,
             pilot: false,
+            flight: None,
+            height: 0.0,
         }
     }
 
