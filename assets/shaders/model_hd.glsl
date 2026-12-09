@@ -13,7 +13,7 @@
 // broader.
 flat in float hdFade;
 flat in int hdLayer;
-uniform vec3 viewPosition;
+// `viewPosition` is the public model program's own uniform (declared there since public 0.196.0).
 
 // A 4 by 4 ordered (Bayer) pattern in [0, 1), from the bits of the pixel position (no array:
 // small cards spill indexed local arrays to memory).
