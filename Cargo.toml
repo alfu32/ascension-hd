@@ -7,7 +7,7 @@ resolver = "3"
 
 [workspace.package]
 # `<public version>-hd.<n>` (CLAUDE.md, docs/packaging.md).
-version = "0.204.0-hd.1"
+version = "0.205.0-hd.1"
 edition = "2024"
 rust-version = "1.99.1"
 license = "LicenseRef-Ascension-HD-All-Rights-Reserved"  # see LICENSE
@@ -16,20 +16,20 @@ publish = false
 [workspace.dependencies]
 # The game: `rom_app::run(Edition)`, with `rom_render`, `rom_audio` and raylib re-exported, so
 # their versions always match the game's (public docs/hd-seams.md).
-rom-app = { git = "https://github.com/alfu32/ascension", tag = "0.204.0" }
+rom-app = { git = "https://github.com/alfu32/ascension", tag = "0.205.0" }
 # The game's rules: the terrains the reverb follows (HD-5), and in tests the composed models the
 # HD models are checked against (HD-4).
-rom-match = { git = "https://github.com/alfu32/ascension", tag = "0.204.0" }
-rom-rules = { git = "https://github.com/alfu32/ascension", tag = "0.204.0" }
+rom-match = { git = "https://github.com/alfu32/ascension", tag = "0.205.0" }
+rom-rules = { git = "https://github.com/alfu32/ascension", tag = "0.205.0" }
 # Tests only (HD-4): the game's composed models.
-rom-models = { git = "https://github.com/alfu32/ascension", tag = "0.204.0" }
+rom-models = { git = "https://github.com/alfu32/ascension", tag = "0.205.0" }
 
 # The public workspace's own patches, taken from the same tag: the vendored gpui-component 0.5.1
 # (highlighter and input fixes) and xattr (ENOATTR mapped to ENODATA on Linux). Their licence
 # files stay with them in the public repository (app/vendor/).
 [patch.crates-io]
-gpui-component = { git = "https://github.com/alfu32/ascension", tag = "0.204.0" }
-xattr = { git = "https://github.com/alfu32/ascension", tag = "0.204.0" }
+gpui-component = { git = "https://github.com/alfu32/ascension", tag = "0.205.0" }
+xattr = { git = "https://github.com/alfu32/ascension", tag = "0.205.0" }
 
 # As in the public workspace: the simulation crates and the sound decoder are optimised in dev
 # and test builds, so a debug HD program starts and plays at a usable speed.
