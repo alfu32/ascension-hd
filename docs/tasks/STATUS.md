@@ -40,3 +40,4 @@ control (task 200).
 | pin 0.211.0 | public 0.211.0 (Buy me a coffee in the launcher) | merged 0.211.0-hd.1 | gate green, 115 tests |
 | pin 0.212.0 | public 0.212.0 (Store tips through add-ons; version-free download copies) | merged 0.212.0-hd.1 | gate green, 115 tests |
 | pin 0.215.0 | public 0.215.0 (avatar grace and 3x hit points, the journey to Empyrean and the avatar marker, stellarators at any time with names) | merged 0.215.0-hd.1 | gate green, 115 tests |
+| pin 0.216.0 | public 0.216.0 (stellarator names on screen) | merged 0.216.0-hd.1 | gate green, 115 tests |
