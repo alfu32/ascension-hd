@@ -44,3 +44,4 @@ control (task 200).
 | pin 0.217.0 | public 0.217.0 (jump inhibitor fields with tiers and a notice) | merged 0.217.0-hd.1 | gate green, 115 tests |
 | pin 0.218.1 | public 0.218.1 (generate a terraformed planet at random; the globe after a flight back from another system) | merged 0.218.1-hd.1 | gate green, 115 tests |
 | pin 0.219.0 | public 0.219.0 (open-world network games) | merged 0.219.0-hd.1 | gate green, 115 tests |
+| pin 0.220.0 | public 0.220.0 (open admission for open worlds) | merged 0.220.0-hd.1 | gate green, 115 tests |
