@@ -46,3 +46,4 @@ control (task 200).
 | pin 0.219.0 | public 0.219.0 (open-world network games) | merged 0.219.0-hd.1 | gate green, 115 tests |
 | pin 0.220.0 | public 0.220.0 (open admission for open worlds) | merged 0.220.0-hd.1 | gate green, 115 tests |
 | pin 0.221.0 | public 0.221.0 (the away adviser for open worlds) | merged 0.221.0-hd.1 | gate green, 115 tests |
+| pin 0.222.0 | public 0.222.0 (up to 64 players in a network world) | merged 0.222.0-hd.1 | gate green, 115 tests |
